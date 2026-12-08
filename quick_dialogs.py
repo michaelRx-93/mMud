@@ -36,6 +36,7 @@ from profiles import (
     save_hotkeys,
     save_keywords,
 )
+from i18n import tr
 
 
 class HotkeyDialog(QDialog):
@@ -43,13 +44,13 @@ class HotkeyDialog(QDialog):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Hotkeys")
+        self.setWindowTitle(tr("Hotkeys"))
         saved = load_hotkeys()
         layout = QVBoxLayout(self)
 
         header = QGridLayout()
-        header.addWidget(QLabel("Name"), 0, 0)
-        header.addWidget(QLabel("Command (one per line)"), 0, 1)
+        header.addWidget(QLabel(tr("Name")), 0, 0)
+        header.addWidget(QLabel(tr("Command (one per line)")), 0, 1)
         layout.addLayout(header)
 
         grid = QGridLayout()
@@ -64,7 +65,7 @@ class HotkeyDialog(QDialog):
             command_edit = QPlainTextEdit()
             command_edit.setPlainText(command)
             command_edit.setFixedHeight(56)
-            command_edit.setPlaceholderText("commands sent, top to bottom")
+            command_edit.setPlaceholderText(tr("commands sent, top to bottom"))
             grid.addWidget(name_edit, index, 0)
             grid.addWidget(command_edit, index, 1)
             self._name_edits.append(name_edit)
@@ -99,10 +100,12 @@ class KeywordDialog(QDialog):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Keyword Responses")
+        self.setWindowTitle(tr("Keyword Responses"))
         layout = QVBoxLayout(self)
         self._table = QTableWidget(0, 2)
-        self._table.setHorizontalHeaderLabels(["Keyword", "Response"])
+        self._table.setHorizontalHeaderLabels(
+            [tr("Keyword"), tr("Response")]
+        )
         self._table.horizontalHeader().setSectionResizeMode(
             QHeaderView.Stretch
         )
@@ -113,8 +116,8 @@ class KeywordDialog(QDialog):
             self._add_row(keyword, response)
 
         buttons_row = QHBoxLayout()
-        add_button = QPushButton("Add Row")
-        delete_button = QPushButton("Delete Row")
+        add_button = QPushButton(tr("Add Row"))
+        delete_button = QPushButton(tr("Delete Row"))
         buttons_row.addWidget(add_button)
         buttons_row.addWidget(delete_button)
         buttons_row.addStretch(1)

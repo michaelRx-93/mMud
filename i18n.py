@@ -1,0 +1,218 @@
+"""Minimal i18n for mMud's GUI strings.
+
+A tiny translation table keyed by the English source string, four
+languages (English, Traditional Chinese, Japanese, Korean), live switching
+through registered listeners, and the choice persisted to the per-user
+config directory.  Server-provided text is never translated.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Callable, Optional
+
+from profiles import config_dir
+
+#: (code, native name) pairs shown in the language menu.
+LANGUAGES: list[tuple[str, str]] = [
+    ("en", "English"),
+    ("zh_TW", "繁體中文"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+]
+
+TRANSLATIONS: dict[str, dict[str, str]] = {
+    # -- menus / toolbar ---------------------------------------------------
+    "&File": {"zh_TW": "&檔案", "ja": "&ファイル", "ko": "&파일"},
+    "&Options": {"zh_TW": "&選項", "ja": "&オプション", "ko": "&옵션"},
+    "&View": {"zh_TW": "&檢視", "ja": "&表示", "ko": "&보기"},
+    "&Help": {"zh_TW": "&說明", "ja": "&ヘルプ", "ko": "&도움말"},
+    "New Session Window": {
+        "zh_TW": "新增連線視窗", "ja": "新しいセッション ウィンドウ", "ko": "새 세션 창",
+    },
+    "Connect...": {"zh_TW": "連線...", "ja": "接続...", "ko": "연결..."},
+    "Reconnect": {"zh_TW": "重新連線", "ja": "再接続", "ko": "다시 연결"},
+    "Disconnect": {"zh_TW": "中斷連線", "ja": "切断", "ko": "연결 해제"},
+    "Exit": {"zh_TW": "離開", "ja": "終了", "ko": "종료"},
+    "Background Color...": {"zh_TW": "背景顏色...", "ja": "背景色...", "ko": "배경 색..."},
+    "Foreground Mapping...": {
+        "zh_TW": "前景對應...", "ja": "前景カラー マッピング...", "ko": "전경 매핑...",
+    },
+    "Hotkeys...": {"zh_TW": "快捷鍵...", "ja": "ホットキー...", "ko": "단축키..."},
+    "Keyword Responses...": {
+        "zh_TW": "關鍵字回應...", "ja": "キーワード応答...", "ko": "키워드 응답...",
+    },
+    "Profiles...": {"zh_TW": "設定檔...", "ja": "プロファイル...", "ko": "프로필..."},
+    "Clear Output": {"zh_TW": "清除輸出", "ja": "出力を消去", "ko": "출력 지우기"},
+    "About mMud": {"zh_TW": "關於 mMud", "ja": "mMud について", "ko": "mMud 정보"},
+    "Auto-scroll": {"zh_TW": "自動捲動", "ja": "自動スクロール", "ko": "자동 스크롤"},
+    "New Window": {"zh_TW": "新視窗", "ja": "新しい ウィンドウ", "ko": "새 창"},
+    "Clear": {"zh_TW": "清除", "ja": "消去", "ko": "지우기"},
+    "Colors...": {"zh_TW": "顏色...", "ja": "カラー...", "ko": "색..."},
+    "Background...": {"zh_TW": "背景...", "ja": "背景...", "ko": "배경..."},
+    "Language": {"zh_TW": "語言", "ja": "言語", "ko": "언어"},
+    # -- pane / dialogs ------------------------------------------------------
+    "Type a command and press Enter": {
+        "zh_TW": "輸入指令後按 Enter", "ja": "コマンドを入力して Enter", "ko": "명령 입력 후 Enter",
+    },
+    "Connect to MUD": {"zh_TW": "連線到 MUD", "ja": "MUD に接続", "ko": "MUD에 연결"},
+    "Host:": {"zh_TW": "主機:", "ja": "ホスト:", "ko": "호스트:"},
+    "Port:": {"zh_TW": "埠號:", "ja": "ポート:", "ko": "포트:"},
+    "Transport:": {"zh_TW": "傳輸:", "ja": "トランスポート:", "ko": "전송:"},
+    "Username:": {"zh_TW": "使用者:", "ja": "ユーザー名:", "ko": "사용자 이름:"},
+    "Password:": {"zh_TW": "密碼:", "ja": "パスワード:", "ko": "비밀번호:"},
+    "Key file:": {"zh_TW": "金鑰檔案:", "ja": "キー ファイル:", "ko": "키 파일:"},
+    "e.g. mud.example.org": {"ja": "例: mud.example.org", "ko": "예: mud.example.org"},
+    "optional private key path": {
+        "zh_TW": "選私有金鑰路徑", "ja": "任意:秘密鍵のパス", "ko": "선택: 비공개 키 경로",
+    },
+    "OK": {"zh_TW": "確定", "ja": "OK", "ko": "확인"},
+    "Cancel": {"zh_TW": "取消", "ja": "キャンセル", "ko": "취소"},
+    "Apply": {"zh_TW": "套用", "ja": "適用", "ko": "적용"},
+    "Saved Profiles:": {"zh_TW": "已儲存設定檔:", "ja": "保存済みプロファイル:", "ko": "저장된 프로필:"},
+    "Double-click a profile below to connect to it.": {
+        "zh_TW": "雙擊下方設定檔即可連線。", "ja": "下のプロファイルをダブルクリックで接続。",
+        "ko": "아래 프로필을 더블클릭하면 연결합니다.",
+    },
+    "ID:": {"ja": "ID:", "ko": "ID:"},
+    "Title:": {"zh_TW": "標題:", "ja": "タイトル:", "ko": "제목:"},
+    "Character:": {"zh_TW": "角色:", "ja": "キャラクター:", "ko": "캐릭터:"},
+    "SSH user:": {"zh_TW": "SSH 使用者:", "ja": "SSH ユーザー:", "ko": "SSH 사용자:"},
+    "SSH pass:": {"zh_TW": "SSH 密碼:", "ja": "SSH パスワード:", "ko": "SSH 비밀번호:"},
+    "SSH key:": {"zh_TW": "SSH 金鑰:", "ja": "SSH キー:", "ko": "SSH 키:"},
+    "New": {"zh_TW": "新增", "ja": "新規", "ko": "새로 만들기"},
+    "Copy": {"zh_TW": "複製", "ja": "コピー", "ko": "복사"},
+    "Delete": {"zh_TW": "刪除", "ja": "削除", "ko": "삭제"},
+    "Connect": {"zh_TW": "連線", "ja": "接続", "ko": "연결"},
+    "Notes": {"zh_TW": "備註", "ja": "メモ", "ko": "메모"},
+    "Connection": {"zh_TW": "連線", "ja": "コネクション", "ko": "연결"},
+    "Hotkeys": {"zh_TW": "快捷鍵", "ja": "ホットキー", "ko": "단축키"},
+    "Name": {"zh_TW": "名稱", "ja": "名前", "ko": "이름"},
+    "Command (one per line)": {
+        "zh_TW": "指令(每行一個)", "ja": "コマンド(1行に1つ)", "ko": "명령(줄당 하나)",
+    },
+    "commands sent, top to bottom": {
+        "zh_TW": "由上而下傳送的指令", "ja": "上から順に送信されるコマンド",
+        "ko": "위에서 아래로 보내지는 명령",
+    },
+    "Keyword Responses": {"zh_TW": "關鍵字回應", "ja": "キーワード応答", "ko": "키워드 응답"},
+    "Keyword": {"zh_TW": "關鍵字", "ja": "キーワード", "ko": "키워드"},
+    "Response": {"zh_TW": "回應", "ja": "応答", "ko": "응답"},
+    "Add Row": {"zh_TW": "新增列", "ja": "行を追加", "ko": "행 추가"},
+    "Delete Row": {"zh_TW": "刪除列", "ja": "行を削除", "ko": "행 삭제"},
+    "Foreground Mapping": {"zh_TW": "前景對應", "ja": "前景マッピング", "ko": "전경 매핑"},
+    "Dark page": {"zh_TW": "深色頁面", "ja": "ダーク ページ", "ko": "어두운 페이지"},
+    "Light page": {"zh_TW": "淺色頁面", "ja": "ライト ページ", "ko": "밝은 페이지"},
+    "Reverse Bright/Dim": {"zh_TW": "反轉明亮/昏暗", "ja": "明暗を反転", "ko": "밝기/어둠 반전"},
+    "Set colors to default": {"zh_TW": "顏色重設", "ja": "既定色に戻す", "ko": "기본색으로"},
+    "About": {"zh_TW": "關於", "ja": "情報", "ko": "정보"},
+    # -- status strings -------------------------------------------------------
+    "Disconnected.": {"zh_TW": "未連線。", "ja": "切断状態。", "ko": "연결 해제됨."},
+    "Session ended - reconnecting...": {
+        "zh_TW": "連線已結束 - 重新連線中...", "ja": "セッション終了 - 再接続中...",
+        "ko": "세션 종료 - 다시 연결 중...",
+    },
+    "Not connected - use File -> Connect...": {
+        "zh_TW": "未連線 - 請使用 檔案 -> 連線...", "ja": "未接続 - ファイル -> 接続 を使用...",
+        "ko": "연결 안 됨 - 파일 -> 연결 사용...",
+    },
+    "Connecting to {host}:{port} ({transport}) ...": {
+        "zh_TW": "正在連線到 {host}:{port} ({transport}) ...",
+        "ja": "{host}:{port} ({transport}) に接続中 ...",
+        "ko": "{host}:{port} ({transport}) 에 연결 중 ...",
+    },
+    "Connected to {host}:{port}.": {
+        "zh_TW": "已連線到 {host}:{port}。", "ja": "{host}:{port} に接続しました。",
+        "ko": "{host}:{port} 에 연결됨.",
+    },
+    "Connected to {host}:{port} via SSH.": {
+        "zh_TW": "已透過 SSH 連線到 {host}:{port}。", "ja": "{host}:{port} に SSH で接続しました。",
+        "ko": "{host}:{port} 에 SSH로 연결됨.",
+    },
+    "Connection closed by the server.": {
+        "zh_TW": "連線被伺服器關閉。", "ja": "サーバーにより接続が閉じられました。",
+        "ko": "서버가 연결을 닫았습니다.",
+    },
+    "Failed to send command: {error}": {
+        "zh_TW": "傳送指令失敗: {error}", "ja": "コマンド送信失敗: {error}",
+        "ko": "명령 전송 실패: {error}",
+    },
+    "Could not connect: {error}": {
+        "zh_TW": "無法連線: {error}", "ja": "接続できませんでした: {error}",
+        "ko": "연결할 수 없습니다: {error}",
+    },
+    "Server is not sending UTF-8; fell back to {encoding}.": {
+        "zh_TW": "伺服器未使用 UTF-8;已改用 {encoding}。",
+        "ja": "サーバーが UTF-8 でないため {encoding} を使用します。",
+        "ko": "서버가 UTF-8이 아니므로 {encoding} 을(를) 사용합니다.",
+    },
+    "Connection error: {error}": {
+        "zh_TW": "連線錯誤: {error}", "ja": "接続エラー: {error}", "ko": "연결 오류: {error}",
+    },
+    "Connection error while reading.": {
+        "zh_TW": "讀取時發生連線錯誤。", "ja": "読み取り中に接続エラー。", "ko": "읽기 중 연결 오류.",
+    },
+    "Failed to start the network thread.": {
+        "zh_TW": "啟動網路執行緒失敗。", "ja": "ネットワークスレッドの起動に失敗しました。",
+        "ko": "네트워크 스레드 시작 실패.",
+    },
+}
+
+_current = "en"
+_listeners: list[Callable[[], None]] = []
+
+
+def tr(key: str, **kwargs) -> str:
+    """Translate *key*; ``kwargs`` fill ``{placeholders}`` in the text."""
+    table = TRANSLATIONS.get(key)
+    if table is None:
+        text = key
+    else:
+        text = table.get(_current) or table.get("en") or key
+    return text.format(**kwargs) if kwargs else text
+
+
+def language() -> str:
+    return _current
+
+
+def on_language_change(callback: Callable[[], None]) -> None:
+    _listeners.append(callback)
+
+
+def set_language(code: str) -> None:
+    """Switch language, persist the choice and notify listeners."""
+    global _current
+    if code not in {c for c, _ in LANGUAGES} or code == _current:
+        return
+    _current = code
+    save_language()
+    for listener in list(_listeners):
+        listener()
+
+
+def settings_path() -> str:
+    return os.path.join(config_dir(), "settings.json")
+
+
+def load_language() -> None:
+    """Apply the persisted language at startup (missing file = English)."""
+    global _current
+    try:
+        with open(settings_path(), encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError):
+        return
+    if isinstance(raw, dict):
+        code = raw.get("language")
+        if isinstance(code, str) and code in {c for c, _ in LANGUAGES}:
+            _current = code
+
+
+def save_language() -> None:
+    try:
+        with open(settings_path(), "w", encoding="utf-8") as handle:
+            json.dump({"language": _current}, handle)
+    except OSError:
+        pass

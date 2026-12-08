@@ -30,6 +30,7 @@ from ansi_parser import (
     reset_color_map,
     save_color_map,
 )
+from i18n import tr
 
 
 class ColorMapDialog(QDialog):
@@ -41,12 +42,12 @@ class ColorMapDialog(QDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Foreground Mapping")
+        self.setWindowTitle(tr("Foreground Mapping"))
         self._dark = dark
 
         root = QVBoxLayout(self)
         self._theme_combo = QComboBox()
-        self._theme_combo.addItems(["Dark page", "Light page"])
+        self._theme_combo.addItems([tr("Dark page"), tr("Light page")])
         self._theme_combo.setCurrentIndex(0 if dark else 1)
         root.addWidget(self._theme_combo)
 
@@ -65,8 +66,8 @@ class ColorMapDialog(QDialog):
         root.addLayout(grid)
 
         tools = QHBoxLayout()
-        reverse = QPushButton("Reverse Bright/Dim")
-        default = QPushButton("Set colors to default")
+        reverse = QPushButton(tr("Reverse Bright/Dim"))
+        default = QPushButton(tr("Set colors to default"))
         tools.addWidget(reverse)
         tools.addWidget(default)
         root.addLayout(tools)
@@ -75,9 +76,9 @@ class ColorMapDialog(QDialog):
 
         bottom = QHBoxLayout()
         bottom.addStretch(1)
-        apply_button = QPushButton("Apply")
-        ok_button = QPushButton("OK")
-        cancel_button = QPushButton("Cancel")
+        apply_button = QPushButton(tr("Apply"))
+        ok_button = QPushButton(tr("OK"))
+        cancel_button = QPushButton(tr("Cancel"))
         bottom.addWidget(apply_button)
         bottom.addWidget(ok_button)
         bottom.addWidget(cancel_button)
