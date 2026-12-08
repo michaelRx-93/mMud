@@ -52,9 +52,10 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Then use **File -> Connect...** (Ctrl+O) or **Options -> Profiles...**
-(Ctrl+P).  Press Enter in the input box to send commands; the command stays
-in the box, selected, so Enter repeats it.
+Then use **Connect...** (Ctrl+O) or the toolbar **Connect** button - both
+open the Profiles window; pick a profile and press **Connect** (or
+double-click a row).  Press Enter in the input box to send commands; the
+command stays in the box, selected, so Enter repeats it.
 
 ## Features
 

@@ -55,7 +55,7 @@ class MudFrame(QMainWindow):
         new_action.triggered.connect(self._new_session)
         connect_action = file_menu.addAction(tr("Connect..."))
         connect_action.setShortcut("Ctrl+O")
-        connect_action.triggered.connect(self._delegate_connect)
+        connect_action.triggered.connect(self._delegate_profiles)
         reconnect_action = file_menu.addAction(tr("Reconnect"))
         reconnect_action.setShortcut("Ctrl+R")
         reconnect_action.triggered.connect(self._delegate_reconnect)
@@ -97,7 +97,7 @@ class MudFrame(QMainWindow):
         toolbar = QToolBar("Main", self)
         self._toolBar = toolbar
         self.addToolBar(toolbar)
-        toolbar.addAction(tr("Connect"), self._delegate_connect)
+        toolbar.addAction(tr("Connect"), self._delegate_profiles)
         toolbar.addAction(tr("Disconnect"), self._delegate_disconnect)
         toolbar.addAction(tr("Reconnect"), self._delegate_reconnect)
         toolbar.addAction(tr("New Window"), self._new_session)
@@ -158,11 +158,6 @@ class MudFrame(QMainWindow):
             pane.auto_scroll = checked
 
     # -- delegations to the active pane ----------------------------------------
-
-    def _delegate_connect(self) -> None:
-        pane = self._active()
-        if pane is not None:
-            pane._on_connect_menu()  # type: ignore[attr-defined]
 
     def _delegate_reconnect(self) -> None:
         pane = self._active()
