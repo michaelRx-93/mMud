@@ -14,9 +14,11 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMdiArea,
     QMdiSubWindow,
+    QMessageBox,
     QToolBar,
 )
 
+import meta
 from main_window import SessionWindow
 from quick_dialogs import HotkeyDialog, KeywordDialog
 
@@ -76,6 +78,10 @@ class MudFrame(QMainWindow):
         clear_action = view_menu.addAction("Clear Output")
         clear_action.setShortcut("Ctrl+L")
         clear_action.triggered.connect(self._delegate_clear)
+
+        help_menu = self.menuBar().addMenu("&Help")
+        about_action = help_menu.addAction("About mMud")
+        about_action.triggered.connect(self._on_about)
 
     def _build_toolbar(self) -> None:
         toolbar = QToolBar("Main", self)
@@ -179,3 +185,13 @@ class MudFrame(QMainWindow):
             for pane in (w.widget() for w in self._mdi.subWindowList()):
                 if isinstance(pane, SessionWindow):
                     pane.reload_quick_config()
+
+    def _on_about(self) -> None:
+        QMessageBox.about(
+            self,
+            f"About {meta.APP_NAME}",
+            f"<h3>{meta.APP_NAME} {meta.VERSION}</h3>"
+            f"<p>{meta.DESCRIPTION}</p>"
+            f"<p>Author: {meta.AUTHOR}<br>{meta.COPYRIGHT}</p>"
+            "<p>Built with PySide6 and paramiko.</p>",
+        )
