@@ -114,6 +114,21 @@ command stays in the box, selected, so Enter repeats it.
   order), and the stored character credentials are sent.  The captured
   prompt keywords are saved back into the profile automatically.
 
+## Packaged builds (macOS / Windows 11)
+
+PyInstaller cannot cross-compile, so each platform builds on itself:
+
+- **macOS**: `./build_macos.sh` produces `dist/mMud.app` (+ ad-hoc
+  signature) and `dist/mMud-macOS.zip`.
+- **Windows 11**: `build_windows.bat` produces a single-file
+  `dist\mMud.exe`.
+- **CI**: `.github/workflows/build.yml` builds both on `workflow_dispatch`
+  or a `v*` tag and uploads the artifacts.
+
+`tools/make_icons.py` renders the painted "M" into `icon_*.png` and a
+PNG-compressed `mMud.ico`; macOS turns them into `mMud.icns` via
+`iconutil`.  Build artifacts are gitignored.
+
 ## Edge-case checklist
 
 - [ ] ANSI on the default black page: bright yellow / white / cyan stay

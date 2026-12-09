@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QApplication
 from ansi_parser import load_color_map
 from frame_window import MudFrame
 import i18n
+import meta
 
 _WINDOW = QColor(0xE6, 0xE6, 0xE6)  # light gray chrome
 _TEXT = QColor(0x1A, 0x1A, 0x1A)
@@ -104,6 +105,7 @@ def main() -> int:
     load_color_map()  # user-edited foreground mapping, if saved
     app = QApplication(sys.argv)
     app.setApplicationName("mMud")
+    app.setApplicationVersion(meta.VERSION)
     app.setWindowIcon(build_app_icon())
     app.setStyle("Fusion")  # identical look on Windows 11 and macOS
     app.setPalette(build_palette())
