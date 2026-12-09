@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from profiles import Profile
+from i18n import tr
 
 
 class ProfileDialog(QDialog):
@@ -43,7 +44,7 @@ class ProfileDialog(QDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Profiles")
+        self.setWindowTitle(tr("Profiles"))
         self.resize(880, 500)
         self._profiles = profiles
         self._selected: Optional[Profile] = None
@@ -56,8 +57,8 @@ class ProfileDialog(QDialog):
 
         # -- left: stored list --------------------------------------------
         left = QVBoxLayout()
-        left.addWidget(QLabel("Saved Profiles:"))
-        hint = QLabel("Double-click a profile below to connect to it.")
+        left.addWidget(QLabel(tr("Saved Profiles:")))
+        hint = QLabel(tr("Double-click a profile below to connect to it."))
         hint.setWordWrap(True)
         left.addWidget(hint)
         self._list = QTreeWidget()
@@ -68,9 +69,9 @@ class ProfileDialog(QDialog):
         self._list.itemDoubleClicked.connect(self._on_double_click)
         left.addWidget(self._list, 1)
         row_buttons = QHBoxLayout()
-        self._new_button = QPushButton("New")
-        self._copy_button = QPushButton("Copy")
-        self._delete_button = QPushButton("Delete")
+        self._new_button = QPushButton(tr("New"))
+        self._copy_button = QPushButton(tr("Copy"))
+        self._delete_button = QPushButton(tr("Delete"))
         row_buttons.addWidget(self._new_button)
         row_buttons.addWidget(self._copy_button)
         row_buttons.addWidget(self._delete_button)
@@ -97,33 +98,33 @@ class ProfileDialog(QDialog):
         self._ssh_pass_edit = QLineEdit()
         self._ssh_pass_edit.setEchoMode(QLineEdit.Password)
         self._ssh_key_edit = QLineEdit()
-        self._ssh_key_edit.setPlaceholderText("optional private key path")
+        self._ssh_key_edit.setPlaceholderText(tr("optional private key path"))
 
-        form.addRow("ID:", self._id_edit)
-        form.addRow("Title:", self._title_edit)
-        form.addRow("Host:", self._host_edit)
-        form.addRow("Port:", self._port_spin)
-        form.addRow("Transport:", self._transport_combo)
-        form.addRow("Character:", self._character_edit)
-        form.addRow("Password:", self._password_edit)
+        form.addRow(tr("ID:"), self._id_edit)
+        form.addRow(tr("Title:"), self._title_edit)
+        form.addRow(tr("Host:"), self._host_edit)
+        form.addRow(tr("Port:"), self._port_spin)
+        form.addRow(tr("Transport:"), self._transport_combo)
+        form.addRow(tr("Character:"), self._character_edit)
+        form.addRow(tr("Password:"), self._password_edit)
         form.addRow("", self._auto_login_check)
-        form.addRow("SSH user:", self._ssh_user_edit)
-        form.addRow("SSH pass:", self._ssh_pass_edit)
-        form.addRow("SSH key:", self._ssh_key_edit)
-        self._tabs.addTab(connection, "Connection")
+        form.addRow(tr("SSH user:"), self._ssh_user_edit)
+        form.addRow(tr("SSH pass:"), self._ssh_pass_edit)
+        form.addRow(tr("SSH key:"), self._ssh_key_edit)
+        self._tabs.addTab(connection, tr("Connection"))
 
         notes = QWidget()
         notes_layout = QVBoxLayout(notes)
         self._comments_edit = QPlainTextEdit()
         notes_layout.addWidget(self._comments_edit)
-        self._tabs.addTab(notes, "Notes")
+        self._tabs.addTab(notes, tr("Notes"))
         body.addWidget(self._tabs, 2)
 
         # -- bottom buttons -------------------------------------------------
         bottom = QHBoxLayout()
         bottom.addStretch(1)
-        self._connect_button = QPushButton("Connect")
-        self._cancel_button = QPushButton("Cancel")
+        self._connect_button = QPushButton(tr("Connect"))
+        self._cancel_button = QPushButton(tr("Cancel"))
         bottom.addWidget(self._connect_button)
         bottom.addWidget(self._cancel_button)
         root.addLayout(bottom)

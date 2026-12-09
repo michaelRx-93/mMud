@@ -20,7 +20,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QKeyEvent, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -49,6 +49,8 @@ from ansi_parser import (
 )
 from color_map_dialog import ColorMapDialog
 from history_buffer import HistoryBuffer
+import i18n
+from i18n import tr
 from login_watcher import LoginWatcher
 from profile_dialog import ProfileDialog
 from profiles import (
@@ -107,7 +109,7 @@ class ConnectDialog(QDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Connect to MUD")
+        self.setWindowTitle(tr("Connect to MUD"))
         form = QFormLayout(self)
 
         self._transport_combo = QComboBox()
@@ -115,7 +117,7 @@ class ConnectDialog(QDialog):
         self._transport_combo.setCurrentIndex(1 if spec.transport == "ssh" else 0)
 
         self._host_edit = QLineEdit(spec.host)
-        self._host_edit.setPlaceholderText("e.g. mud.example.org")
+        self._host_edit.setPlaceholderText(tr("e.g. mud.example.org"))
         self._port_spin = QSpinBox()
         self._port_spin.setRange(1, 65535)
         self._port_spin.setValue(spec.port)
@@ -123,15 +125,15 @@ class ConnectDialog(QDialog):
         self._password_edit = QLineEdit(spec.password)
         self._password_edit.setEchoMode(QLineEdit.Password)
         self._key_edit = QLineEdit(spec.key_file)
-        self._key_edit.setPlaceholderText("optional private key path")
+        self._key_edit.setPlaceholderText(tr("optional private key path"))
 
-        self._user_label = QLabel("Username:")
-        self._password_label = QLabel("Password:")
-        self._key_label = QLabel("Key file:")
+        self._user_label = QLabel(tr("Username:"))
+        self._password_label = QLabel(tr("Password:"))
+        self._key_label = QLabel(tr("Key file:"))
 
-        form.addRow("Transport:", self._transport_combo)
-        form.addRow("Host:", self._host_edit)
-        form.addRow("Port:", self._port_spin)
+        form.addRow(tr("Transport:"), self._transport_combo)
+        form.addRow(tr("Host:"), self._host_edit)
+        form.addRow(tr("Port:"), self._port_spin)
         form.addRow(self._user_label, self._user_edit)
         form.addRow(self._password_label, self._password_edit)
         form.addRow(self._key_label, self._key_edit)
@@ -268,7 +270,7 @@ class SessionWindow(QWidget):
         self.text_received.connect(self._on_text)
         self.network_status.connect(self._on_status)
         self._apply_background(self._last_spec.background)
-        self._set_status("Disconnected.")
+        self._set_status(tr("Disconnected."))
 
     # -- UI construction ----------------------------------------------------
 
@@ -314,14 +316,14 @@ class SessionWindow(QWidget):
             hotkey_row.addWidget(button)
             self._hotkey_buttons.append(button)
         hotkey_row.addStretch(1)
-        config_button = QPushButton("Hotkeys...")
-        config_button.clicked.connect(self._on_hotkey_config)
-        hotkey_row.addWidget(config_button)
+        self._hotkey_config_button = QPushButton(tr("Hotkeys..."))
+        self._hotkey_config_button.clicked.connect(self._on_hotkey_config)
+        hotkey_row.addWidget(self._hotkey_config_button)
         layout.addLayout(hotkey_row)
 
         self._input = CommandInput(self)
         self._input.setObjectName("commandInput")
-        self._input.setPlaceholderText("Type a command and press Enter")
+        self._input.setPlaceholderText(tr("Type a command and press Enter"))
         self._input.returnPressed.connect(self._submit_command)
         self._input.on_history_up = self._recall_up
         self._input.on_history_down = self._recall_down
@@ -331,13 +333,36 @@ class SessionWindow(QWidget):
         self._top_edit.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self._bottom_edit.verticalScrollBar().valueChanged.connect(self._on_scroll)
 
+        # Clicking anywhere in the output (a child widget) also puts the
+        # cursor in the input box; a pane-level mousePressEvent alone
+        # never sees clicks that land on the text edits.
+        self._top_edit.installEventFilter(self)
+        self._bottom_edit.installEventFilter(self)
+
         # Idle keep-alive: after IDLE_PREVENTION_SECONDS of input silence,
         # send a blank line so the server does not time us out.
         self._idle_timer = QTimer(self)
         self._idle_timer.setInterval(int(IDLE_PREVENTION_SECONDS * 1000))
         self._idle_timer.timeout.connect(self._idle_keepalive)
 
+        i18n.on_language_change(self._refresh_chrome)
+
     # -- status / output ----------------------------------------------------
+
+    def eventFilter(self, watched, event) -> bool:  # type: ignore[override]
+        """Clicks landing on the output edits also focus the input box."""
+        if (
+            event.type() == QEvent.MouseButtonPress
+            and watched is not self._input
+        ):
+            self._input.setFocus()
+        return super().eventFilter(watched, event)
+
+    def _refresh_chrome(self) -> None:
+        """Live-update pane labels after a language switch."""
+        self._input.setPlaceholderText(tr("Type a command and press Enter"))
+        if self._hotkey_config_button is not None:
+            self._hotkey_config_button.setText(tr("Hotkeys..."))
 
     def _set_status(self, message: str) -> None:
         self.status_changed.emit(message)
@@ -487,22 +512,29 @@ class SessionWindow(QWidget):
 
     def _submit_command(self) -> None:
         command = self._input.text()
-        if not self._send_line(command):
+        if self._client is None or not self._client.is_connected:
             # Session ended (or never opened): Enter triggers a reconnect
             # instead of complaining; the typed text is kept.
             if self._last_spec.host:
-                self._set_status("Session ended - reconnecting...")
+                self._set_status(tr("Session ended - reconnecting..."))
                 self._connect(self._last_spec)
             else:
-                self._set_status("Not connected - use File -> Connect...")
+                self._set_status(tr("Not connected - use File -> Connect..."))
             return
         self._reset_idle()
-        if command.strip():
-            self._history.add(command)
-            # Keep the command visible and selected so pressing Enter again
-            # simply repeats it.
-            self._input.selectAll()
-        # An empty Enter still sends a bare line, like a terminal.
+        self._watcher.user_typed()
+        if not command.strip():
+            self._send_line("")  # bare line, like a terminal
+            return
+        # Like zMUD, ";" separates commands: "l;buy re;put re back"
+        # sends three lines in order.
+        for part in (p.strip() for p in command.split(";")):
+            if part:
+                self._send_line(part)
+        self._history.add(command)
+        # Keep the command visible and selected so pressing Enter again
+        # simply repeats it.
+        self._input.selectAll()
 
     def _send_line(self, line: str) -> bool:
         """Queue *line* on the network thread; False when not connected."""
@@ -520,7 +552,9 @@ class SessionWindow(QWidget):
             return
         exc = future.exception()
         if exc is not None:
-            self.network_status.emit(f"Failed to send command: {exc}")
+            self.network_status.emit(
+                tr("Failed to send command: {error}", error=exc)
+            )
 
     def _recall_up(self) -> None:
         result = self._history.up(self._input.text())
@@ -637,7 +671,12 @@ class SessionWindow(QWidget):
         self._captured_prompts = 0
         self._apply_background(spec.background)
         self._set_status(
-            f"Connecting to {spec.host}:{spec.port} ({spec.transport.upper()}) ..."
+            tr(
+                "Connecting to {host}:{port} ({transport}) ...",
+                host=spec.host,
+                port=spec.port,
+                transport=spec.transport.upper(),
+            )
         )
         self.session_title.emit(
             f"{spec.character or 'session'} ({spec.host}:{spec.port})"
@@ -686,7 +725,7 @@ class SessionWindow(QWidget):
         except ConnectionError as exc:
             self.network_status.emit(str(exc))
         except Exception as exc:  # surface anything unexpected, never crash
-            self.network_status.emit(f"Could not connect: {exc}")
+            self.network_status.emit(tr("Could not connect: {error}", error=exc))
 
     def _teardown_client(self) -> None:
         self._idle_timer.stop()

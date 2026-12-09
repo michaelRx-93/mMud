@@ -24,6 +24,8 @@ from typing import Callable, Optional
 
 import paramiko
 
+import i18n
+from i18n import tr
 from telnet_client import StreamingDecoder, TelnetStripper, dump_raw
 
 
@@ -95,7 +97,13 @@ class SSHClient:
         except Exception as exc:
             raise ConnectionError(f"{type(exc).__name__}: {exc}") from exc
         self._read_task = asyncio.create_task(self._read_loop())
-        self._on_status(f"Connected to {self._host}:{self._port} via SSH.")
+        self._on_status(
+            tr(
+                "Connected to {host}:{port} via SSH.",
+                host=self._host,
+                port=self._port,
+            )
+        )
 
     async def send_command(self, command: str) -> None:
         """Send one command line, terminated with ``\\r`` like a real ssh."""
@@ -211,7 +219,7 @@ class SSHClient:
                     continue  # timeout tick: poll again
                 if data == b"":
                     if not self._closing:
-                        self._on_status("Connection closed by the server.")
+                        self._on_status(tr("Connection closed by the server."))
                     break
                 payload = self._stripper.feed(data)
                 dump_raw(payload)
@@ -226,8 +234,10 @@ class SSHClient:
                 if self._decoder.fell_back and not self._fallback_reported:
                     self._fallback_reported = True
                     self._on_status(
-                        f"Server is not sending UTF-8; fell back to "
-                        f"{self._decoder.encoding}."
+                        tr(
+                            "Server is not sending UTF-8; fell back to {encoding}.",
+                            encoding=self._decoder.encoding,
+                        )
                     )
                 if text:
                     self._on_text(text)
@@ -235,4 +245,4 @@ class SSHClient:
             raise
         except Exception as exc:
             if not self._closing:
-                self._on_status(f"Connection error: {exc}")
+                self._on_status(tr("Connection error: {error}", error=exc))

@@ -18,6 +18,9 @@ import codecs
 import os
 from typing import Callable, Optional
 
+import i18n
+from i18n import tr
+
 # Telnet protocol constants (RFC 854), verified against CPython's old
 # telnetlib so the values are authoritative.
 IAC = 255
@@ -217,7 +220,9 @@ class TelnetClient:
         except (OSError, asyncio.TimeoutError) as exc:
             raise ConnectionError(f"{type(exc).__name__}: {exc}") from exc
         self._read_task = asyncio.create_task(self._read_loop())
-        self._on_status(f"Connected to {self._host}:{self._port}.")
+        self._on_status(
+            tr("Connected to {host}:{port}.", host=self._host, port=self._port)
+        )
 
     async def send_command(self, command: str) -> None:
         """Send one command line (CRLF-terminated, UTF-8 encoded)."""
@@ -246,7 +251,7 @@ class TelnetClient:
             while True:
                 chunk = await self._reader.read(4096)
                 if not chunk:
-                    self._on_status("Connection closed by the server.")
+                    self._on_status(tr("Connection closed by the server."))
                     break
                 payload = self._stripper.feed(chunk)
                 dump_raw(payload)
@@ -260,15 +265,17 @@ class TelnetClient:
                 if self._decoder.fell_back and not self._fallback_reported:
                     self._fallback_reported = True
                     self._on_status(
-                        f"Server is not sending UTF-8; fell back to "
-                        f"{self._decoder.encoding}."
+                        tr(
+                            "Server is not sending UTF-8; fell back to {encoding}.",
+                            encoding=self._decoder.encoding,
+                        )
                     )
                 if text:
                     self._on_text(text)
         except asyncio.CancelledError:
             raise
         except (ConnectionResetError, OSError) as exc:
-            self._on_status(f"Connection error: {exc}")
+            self._on_status(tr("Connection error: {error}", error=exc))
         finally:
             if self._writer is not None:
                 self._writer.close()

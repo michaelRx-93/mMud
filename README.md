@@ -52,9 +52,10 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Then use **File -> Connect...** (Ctrl+O) or **Options -> Profiles...**
-(Ctrl+P).  Press Enter in the input box to send commands; the command stays
-in the box, selected, so Enter repeats it.
+Then use **Connect...** (Ctrl+O) or the toolbar **Connect** button - both
+open the Profiles window; pick a profile and press **Connect** (or
+double-click a row).  Press Enter in the input box to send commands; the
+command stays in the box, selected, so Enter repeats it.
 
 ## Features
 
@@ -82,6 +83,12 @@ in the box, selected, so Enter repeats it.
   terminal); a submitted command stays in the box, selected, so Enter
   repeats it; pressing Enter after the session ended (server quit or
   disconnect) triggers an automatic reconnect.
+- **Command splitting**: like zMUD, `;` splits the typed line into several
+  commands sent in order (`l;buy re;put re back` -> three lines).
+- **Languages**: English, 繁體中文, 日本語, 한국어 via Options -> Language
+  (live switch, choice persisted to `settings.json`).
+- **Focus**: clicking anywhere in a session - including the output area -
+  puts the cursor in the command box.
 - **Background color**: Options -> Background Color... (or the toolbar
   button).  Default is **black**; the ANSI palette switches to a dark set
   on dark pages and a light-readable set on light pages, with an extra

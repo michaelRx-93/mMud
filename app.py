@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QApplication
 
 from ansi_parser import load_color_map
 from frame_window import MudFrame
+import i18n
 import meta
 
 _WINDOW = QColor(0xE6, 0xE6, 0xE6)  # light gray chrome
@@ -100,6 +101,7 @@ def build_palette() -> QPalette:
 
 
 def main() -> int:
+    i18n.load_language()  # persisted GUI language, if any
     load_color_map()  # user-edited foreground mapping, if saved
     app = QApplication(sys.argv)
     app.setApplicationName("mMud")
