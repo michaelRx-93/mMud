@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QSpinBox,
     QSplitter,
@@ -335,9 +336,15 @@ class SessionWindow(QWidget):
 
         # Clicking anywhere in the output (a child widget) also puts the
         # cursor in the input box; a pane-level mousePressEvent alone
-        # never sees clicks that land on the text edits.
+        # never sees clicks that land on the text edits.  The re-focus is
+        # deferred so it lands *after* the edit handled the press (the edit
+        # would otherwise steal focus back immediately).
+        self.installEventFilter(self)
         self._top_edit.installEventFilter(self)
         self._bottom_edit.installEventFilter(self)
+        for edit in (self._top_edit, self._bottom_edit):
+            edit.setContextMenuPolicy(Qt.CustomContextMenu)
+            edit.customContextMenuRequested.connect(self._show_copy_menu)
 
         # Idle keep-alive: after IDLE_PREVENTION_SECONDS of input silence,
         # send a blank line so the server does not time us out.
@@ -350,13 +357,35 @@ class SessionWindow(QWidget):
     # -- status / output ----------------------------------------------------
 
     def eventFilter(self, watched, event) -> bool:  # type: ignore[override]
-        """Clicks landing on the output edits also focus the input box."""
-        if (
+        """Keep the cursor in the input box.
+
+        * Window activation (clicking the app) focuses the input.
+        * Mouse presses on the output edits re-focus the input, deferred so
+          the edit's own press handling cannot steal focus back.
+        """
+        if event.type() == QEvent.WindowActivate and watched is self:
+            self._input.setFocus()
+        elif (
             event.type() == QEvent.MouseButtonPress
             and watched is not self._input
         ):
-            self._input.setFocus()
+            QTimer.singleShot(0, self._input.setFocus)
         return super().eventFilter(watched, event)
+
+    def _show_copy_menu(self, pos) -> None:  # type: ignore[override]
+        """Right-click menu on the output: copy the current selection.
+
+        Focus lives in the input box, so a menu makes selection usable
+        without giving focus back to the log.
+        """
+        menu = QMenu(self)
+        copy_action = menu.addAction("Copy")
+        copy_action.setEnabled(
+            bool(self._output.textCursor().hasSelection())
+        )
+        chosen = menu.exec(self._output.mapToGlobal(pos))
+        if chosen is copy_action:
+            self._output.copy()
 
     def _refresh_chrome(self) -> None:
         """Live-update pane labels after a language switch."""
