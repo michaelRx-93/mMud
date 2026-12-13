@@ -342,6 +342,10 @@ class SessionWindow(QWidget):
         self.installEventFilter(self)
         self._top_edit.installEventFilter(self)
         self._bottom_edit.installEventFilter(self)
+        # The log is read-only and must never hold focus: if it did, typed
+        # keys would be swallowed silently instead of reaching the input.
+        self._top_edit.setFocusPolicy(Qt.NoFocus)
+        self._bottom_edit.setFocusPolicy(Qt.NoFocus)
         for edit in (self._top_edit, self._bottom_edit):
             edit.setContextMenuPolicy(Qt.CustomContextMenu)
             edit.customContextMenuRequested.connect(self._show_copy_menu)
