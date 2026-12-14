@@ -383,13 +383,36 @@ class SessionWindow(QWidget):
         ):
             QTimer.singleShot(0, self._input.setFocus)
         elif (
+            event.type() == QEvent.MouseMove
+            and watched in (self._top_edit, self._bottom_edit)
+            and event.buttons() & Qt.LeftButton
+        ):
+            # Mid-drag: copy the (growing) selection at idle so the
+            # clipboard ends up with the final text even if the release
+            # event takes a different path on some platforms.
+            QTimer.singleShot(0, lambda w=watched: self._copy_selection(w))
+        elif (
             event.type() == QEvent.MouseButtonRelease
             and watched in (self._top_edit, self._bottom_edit)
-            and watched.textCursor().hasSelection()
         ):
-            # End of a drag/word selection: copy it automatically.
-            watched.copy()
+            # End of a drag/word/line selection: copy it automatically.
+            self._copy_selection(watched)
         return super().eventFilter(watched, event)
+
+    def _copy_selection(self, edit) -> None:
+        """Copy the edit's current selection, if any (idempotent).
+
+        Verifies the clipboard really received the text and falls back to
+        setting it directly, so platform quirks in ``copy()`` cannot leave
+        the clipboard empty or stale.
+        """
+        cursor = edit.textCursor()
+        if not cursor.hasSelection():
+            return
+        edit.copy()
+        text = cursor.selection().toPlainText()
+        if QApplication.clipboard().text() != text:
+            QApplication.clipboard().setText(text)
 
     def _refresh_chrome(self) -> None:
         """Live-update pane labels after a language switch."""
