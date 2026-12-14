@@ -23,6 +23,7 @@ from typing import Callable, Optional
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QKeyEvent, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
+    QApplication,
     QColorDialog,
     QComboBox,
     QDialog,
@@ -31,7 +32,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMenu,
     QPushButton,
     QSpinBox,
     QSplitter,
@@ -188,7 +188,8 @@ class CommandInput(QLineEdit):
     The recall behaviour is injected by the session pane through the two
     callbacks below; this widget never talks to the network itself.  When
     the callbacks are installed, Up/Down are always consumed so the cursor
-    never jumps around inside a single-line box.
+    never jumps around inside a single-line box.  A right-click pastes the
+    clipboard directly (no menu).
     """
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
@@ -196,6 +197,13 @@ class CommandInput(QLineEdit):
         self.on_history_up: Optional[Callable[[], None]] = None
         self.on_history_down: Optional[Callable[[], None]] = None
         self.on_key: Optional[Callable[[], None]] = None
+
+    def contextMenuEvent(self, event) -> None:  # type: ignore[override]
+        """Right-click in the command box pastes the clipboard directly."""
+        clip = QApplication.clipboard().text()
+        if clip:
+            self.insert(clip)
+        event.accept()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if self.on_key is not None:
@@ -346,9 +354,11 @@ class SessionWindow(QWidget):
         # keys would be swallowed silently instead of reaching the input.
         self._top_edit.setFocusPolicy(Qt.NoFocus)
         self._bottom_edit.setFocusPolicy(Qt.NoFocus)
+        # Selections in the log go to the clipboard automatically.
         for edit in (self._top_edit, self._bottom_edit):
-            edit.setContextMenuPolicy(Qt.CustomContextMenu)
-            edit.customContextMenuRequested.connect(self._show_copy_menu)
+            edit.copyAvailable.connect(
+                lambda on, w=edit: self._auto_copy(w, on)
+            )
 
         # Idle keep-alive: after IDLE_PREVENTION_SECONDS of input silence,
         # send a blank line so the server does not time us out.
@@ -376,20 +386,10 @@ class SessionWindow(QWidget):
             QTimer.singleShot(0, self._input.setFocus)
         return super().eventFilter(watched, event)
 
-    def _show_copy_menu(self, pos) -> None:  # type: ignore[override]
-        """Right-click menu on the output: copy the current selection.
-
-        Focus lives in the input box, so a menu makes selection usable
-        without giving focus back to the log.
-        """
-        menu = QMenu(self)
-        copy_action = menu.addAction("Copy")
-        copy_action.setEnabled(
-            bool(self._output.textCursor().hasSelection())
-        )
-        chosen = menu.exec(self._output.mapToGlobal(pos))
-        if chosen is copy_action:
-            self._output.copy()
+    def _auto_copy(self, edit, available: bool) -> None:
+        """Copy the log's current selection to the clipboard automatically."""
+        if available and edit.textCursor().hasSelection():
+            edit.copy()
 
     def _refresh_chrome(self) -> None:
         """Live-update pane labels after a language switch."""
