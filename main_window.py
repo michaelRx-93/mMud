@@ -354,11 +354,9 @@ class SessionWindow(QWidget):
         # keys would be swallowed silently instead of reaching the input.
         self._top_edit.setFocusPolicy(Qt.NoFocus)
         self._bottom_edit.setFocusPolicy(Qt.NoFocus)
-        # Selections in the log go to the clipboard automatically.
-        for edit in (self._top_edit, self._bottom_edit):
-            edit.copyAvailable.connect(
-                lambda on, w=edit: self._auto_copy(w, on)
-            )
+        # Selections are copied to the clipboard when the mouse is
+        # released (copyAvailable only fires once, at the first character
+        # of a drag, so it cannot be used for this).
 
         # Idle keep-alive: after IDLE_PREVENTION_SECONDS of input silence,
         # send a blank line so the server does not time us out.
@@ -384,12 +382,14 @@ class SessionWindow(QWidget):
             and watched is not self._input
         ):
             QTimer.singleShot(0, self._input.setFocus)
+        elif (
+            event.type() == QEvent.MouseButtonRelease
+            and watched in (self._top_edit, self._bottom_edit)
+            and watched.textCursor().hasSelection()
+        ):
+            # End of a drag/word selection: copy it automatically.
+            watched.copy()
         return super().eventFilter(watched, event)
-
-    def _auto_copy(self, edit, available: bool) -> None:
-        """Copy the log's current selection to the clipboard automatically."""
-        if available and edit.textCursor().hasSelection():
-            edit.copy()
 
     def _refresh_chrome(self) -> None:
         """Live-update pane labels after a language switch."""
