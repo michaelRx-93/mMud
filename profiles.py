@@ -47,6 +47,21 @@ def config_dir() -> str:
     return path
 
 
+def write_private_json(path: str, data) -> None:
+    """Write *data* as JSON to *path*, owner-only (0600) where supported.
+
+    Config files can hold credentials (profiles), so every writer goes
+    through here.  ``os.chmod`` is best-effort: it is a near-no-op on
+    Windows and may raise on network shares - the write still happens.
+    """
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=2)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def profiles_path() -> str:
     return os.path.join(config_dir(), "profiles.json")
 
@@ -71,10 +86,9 @@ def load_profiles() -> list[Profile]:
 def save_profiles(profiles: list[Profile]) -> None:
     """Write *profiles* as JSON (best effort; never raises)."""
     try:
-        with open(profiles_path(), "w", encoding="utf-8") as handle:
-            json.dump(
-                [dataclasses.asdict(p) for p in profiles], handle, indent=2
-            )
+        write_private_json(
+            profiles_path(), [dataclasses.asdict(p) for p in profiles]
+        )
     except OSError:
         pass
 
@@ -121,8 +135,7 @@ def load_hotkeys() -> list[dict[str, str]]:
 
 def save_hotkeys(entries: list[dict[str, str]]) -> None:
     try:
-        with open(hotkeys_path(), "w", encoding="utf-8") as handle:
-            json.dump(entries, handle, indent=2)
+        write_private_json(hotkeys_path(), entries)
     except OSError:
         pass
 
@@ -149,7 +162,6 @@ def load_keywords() -> list[list[str]]:
 
 def save_keywords(pairs: list[list[str]]) -> None:
     try:
-        with open(keywords_path(), "w", encoding="utf-8") as handle:
-            json.dump(pairs, handle, indent=2)
+        write_private_json(keywords_path(), pairs)
     except OSError:
         pass

@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 build/
 dist/
+.DS_Store
 mMud.spec
 icon_*.png
 mMud.ico
