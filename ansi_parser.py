@@ -181,6 +181,19 @@ class Segment:
 # ---------------------------------------------------------------------------
 
 
+def strip_ansi(text: str) -> str:
+    """Remove escape sequences and normalise line endings.
+
+    The result is the *visible* text - what the trigger matcher should
+    see rather than the raw escape-laden stream.  CR handling matches
+    :meth:`AnsiParser._text_segments` (CRLF collapses, stray CR is a
+    carriage return and is dropped).
+    """
+    text = _SEQUENCE_RE.sub("", text)
+    text = _CR_LF_RE.sub("\n", text)
+    return text.replace("\r", "")
+
+
 def luminance(hex_color: str) -> float:
     """Approximate perceived brightness of ``#rrggbb`` (0-255 scale)."""
     r = int(hex_color[1:3], 16)
