@@ -89,13 +89,72 @@ def default_username() -> str:
         return ""
 
 
+#: ZMUD-style escape notation: "^[" stands for the ESC character (0x1b).
+_ESCAPE_NOTATION_RE = re.compile(r"\^\[")
+
+#: ESC immediately followed by a CSI parameter byte (0x30-0x3f) or final
+#: byte (0x40-0x7e) but *not* its "[" (0x5b): a colour sequence written
+#: without the bracket ("^[31m", "^[m") that still needs one.
+_CSI_NEEDS_BRACKET_RE = re.compile(r"\x1b(?=[\x30-\x3f\x40-\x5a\x5c-\x7e])")
+
+#: A complete CSI escape run (SGR colours etc.) - kept atomic when a
+#: command line is split, so the ";" inside "38;5;75" never breaks it.
+_CSI_RUN_RE = re.compile(r"\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]")
+
+
+def expand_escapes(text: str) -> str:
+    """Replace the ZMUD-style ``^[`` notation with a real ESC (0x1b).
+
+    ``^[`` is the Ctrl-key notation for ESC alone (like ``^M`` for CR),
+    so a CSI sequence is ``^[[31m``.  A sequence written without its
+    bracket (``^[31m``, ``^[m``) still gets one inserted, so ``^[31m``
+    and ``^[[31m`` both mean red and ``^[m`` and ``^[[m`` both reset.
+    Lets commands carry ANSI colours - ``cname ^[38;5;75m蘭吉爾斯^[m``
+    is sent as one line with real escape sequences the MUD understands.
+    """
+    text = _ESCAPE_NOTATION_RE.sub("\x1b", text)
+    return _CSI_NEEDS_BRACKET_RE.sub("\x1b[", text)
+
+
 def split_commands(command: str) -> list[str]:
     """Split a command box into the lines to send.
 
-    Both ``;`` (the zMUD separator used by the input box) and newlines
-    split; empty parts are dropped.  Used by triggers and timers.
+    ``^[`` is expanded to a real ESC first, then ``;`` (the zMUD
+    separator used by the input box) and newlines split - but never
+    inside an ANSI escape sequence, so ``cname ^[38;5;75m名字^[m``
+    stays one command instead of being chopped at the ";" of the colour
+    code.  Empty parts are dropped.  Used by the input box, triggers
+    and timers.
     """
-    return [part.strip() for part in re.split(r"[;\n]", command) if part.strip()]
+    text = expand_escapes(command)
+    parts: list[str] = []
+    current: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == "\x1b":
+            run = _CSI_RUN_RE.match(text, index)
+            if run is not None:
+                current.append(run.group(0))  # colour codes are atomic
+                index = run.end()
+                continue
+            current.append(char)  # lone ESC: keep it, move on
+            index += 1
+            continue
+        if char == ";" or char == "\n":
+            part = "".join(current).strip()
+            if part:
+                parts.append(part)
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    return parts
 
 
 def copy_selection_to_clipboard(edit: QTextEdit) -> None:
@@ -780,19 +839,26 @@ class SessionWindow(QWidget):
             self._send_line("")  # bare line, like a terminal
             return
         # Like zMUD, ";" separates commands: "l;buy re;put re back"
-        # sends three lines in order.
-        for part in (p.strip() for p in command.split(";")):
-            if part:
-                self._send_line(part)
+        # sends three lines in order.  Escape sequences stay atomic and
+        # the "^[" notation becomes a real ESC, so a colour code's own
+        # ";" never chops the command in half.
+        for part in split_commands(command):
+            self._send_line(part)
         self._history.add(command)
         # Keep the command visible and selected so pressing Enter again
         # simply repeats it.
         self._input.selectAll()
 
     def _send_line(self, line: str) -> bool:
-        """Queue *line* on the network thread; False when not connected."""
+        """Queue *line* on the network thread; False when not connected.
+
+        The ZMUD-style ``^[`` notation is expanded to a real ESC here,
+        so every sender (input, hotkeys, keywords, triggers, timers,
+        auto-login) can carry ANSI colours.
+        """
         if self._client is None or not self._client.is_connected:
             return False
+        line = expand_escapes(line)
         assert self._loop is not None
         future = asyncio.run_coroutine_threadsafe(
             self._client.send_command(line), self._loop

@@ -116,7 +116,17 @@ command stays in the box, selected, so Enter repeats it.
   repeats it; pressing Enter after the session ended (server quit or
   disconnect) triggers an automatic reconnect.
 - **Command splitting**: like zMUD, `;` splits the typed line into several
-  commands sent in order (`l;buy re;put re back` -> three lines).
+  commands sent in order (`l;buy re;put re back` -> three lines).  The
+  splitter never breaks inside an ANSI escape sequence, so a colour
+  code's own `;` (`^[38;5;75m`) stays intact.
+- **ANSI colours in commands** (zMUD-style): the `^[` notation is sent as
+  a real ESC (0x1b), so you can colour what you send -
+  `cname ^[38;5;75m蘭吉爾斯^[m` goes out as one line with real escape
+  sequences.  `^[` is the Ctrl-key notation for ESC alone (like `^M` for
+  CR), so a sequence is normally `^[[31m`; a sequence written without its
+  bracket (`^[31m`, `^[m`) still gets one inserted, so both forms mean
+  the same colour.  Works in the command box, hotkeys, keywords,
+  triggers and timers.
 - **Languages**: English, 繁體中文, 日本語, 한국어 via Options -> Language
   (live switch, choice persisted to `settings.json`).
 - **Focus**: clicking anywhere in a session - including the output area -
