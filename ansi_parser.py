@@ -7,11 +7,15 @@ was active when it arrived.  The GUI layer turns each segment into a
 
 Design notes
 ------------
-* Only the SGR subset commonly seen on MUDs is interpreted (reset, bold,
-  underline, inverse, 30-37/40-47/90-107 colours).  Other escape sequences
-  (cursor movement, OSC window titles, DEC private modes, 256-colour
-  extensions, ...) are recognised and silently dropped so they never leak
-  into the output log.
+* The SGR colour subset commonly seen on MUDs is interpreted: reset,
+  bold, underline, inverse, the classic 16 colours (30-37 / 40-47 /
+  90-107), xterm-256 (``38;5;n`` / ``48;5;n``) and truecolor
+  (``38;2;r;g;b`` / ``48;2;r;g;b``).  The standard 16 slots of the
+  256-colour palette follow the theme mapping (including user edits);
+  the colour cube and grayscale ramp are absolute values.  Other escape
+  sequences (cursor movement, OSC window titles, DEC private modes, ...)
+  are recognised and silently dropped so they never leak into the output
+  log.
 * Because mMud uses a *light* theme, :data:`FOREGROUND_COLORS` deliberately
   maps light/bright ANSI colours (bright yellow, bright white, bright
   cyan, ...) to darker, high-contrast equivalents so text stays readable
@@ -238,12 +242,51 @@ def _safe_int(token: str) -> int:
     return int(token) if token.isdigit() else 0
 
 
-def _skip_extended_color(codes: list[int], index: int) -> int:
-    """Return the index of the first code after a 38/48 extended colour.
+def _clamp8(value: int) -> int:
+    """Clamp an SGR colour component to 0-255."""
+    return max(0, min(255, value))
 
-    mMud does not render 256-colour/truecolor extensions, but the sub
-    parameters must still be swallowed so they are not mistaken for SGR
-    codes (e.g. ``38;5;196;33m`` must still apply the trailing ``33``).
+
+def _cube_level(level: int) -> int:
+    """The 6x6x6 colour-cube component value (0-5 -> 0/95/.../255)."""
+    return 0 if level == 0 else 55 + 40 * level
+
+
+def _xterm256(index: int, table: dict[int, str], base_code: int) -> str:
+    """Resolve an xterm-256 palette index to ``#rrggbb``.
+
+    Indices 0-15 follow *table* - the theme's 16-colour palette, keyed by
+    the classic SGR codes ``base_code``+0-7 and ``base_code``+60+8-15
+    (30/40 for the normal, 90/100 for the bright slots).  Indices
+    16-231 are the 6x6x6 colour cube and 232-255 the grayscale ramp;
+    both are absolute values independent of the page theme.
+    """
+    index = _clamp8(index)
+    if index < 16:
+        if index < 8:
+            code = base_code + index
+        else:
+            code = base_code + 60 + (index - 8)
+        # The tables always hold all 16 slots; the fallback is only a
+        # belt-and-braces guard so a malformed mapping cannot crash.
+        return table.get(code, "#808080")
+    if index < 232:
+        cube = index - 16
+        r = _cube_level(cube // 36)
+        g = _cube_level((cube % 36) // 6)
+        b = _cube_level(cube % 6)
+        return f"#{r:02x}{g:02x}{b:02x}"
+    grey = 8 + (index - 232) * 10
+    return f"#{grey:02x}{grey:02x}{grey:02x}"
+
+
+def _skip_extended_color(codes: list[int], index: int) -> int:
+    """Return the index of the last code of an unparseable 38/48 run.
+
+    Fallback for malformed extended-colour runs (unknown kind or missing
+    parameters): the sub-parameters must still be swallowed so they are
+    not mistaken for SGR codes (e.g. ``38;7;1;33m`` must still apply the
+    trailing ``33``).
     """
     cursor = index + 1
     while cursor < len(codes) and codes[cursor] not in _SIMPLE_SGR:
@@ -363,8 +406,55 @@ class AnsiParser:
             elif code == 49:
                 self._style.bg = None
             elif code in (38, 48):
-                index = _skip_extended_color(codes, index)
+                index = self._apply_extended_color(
+                    codes,
+                    index,
+                    fg_map if code == 38 else bg_map,
+                    30 if code == 38 else 40,
+                )
             index += 1
+
+    def _apply_extended_color(
+        self,
+        codes: list[int],
+        index: int,
+        table: dict[int, str],
+        base_code: int,
+    ) -> int:
+        """Apply one 38/48 extended-colour run; return its last index.
+
+        ``38;5;n`` / ``48;5;n`` select an xterm-256 palette colour and
+        ``38;2;r;g;b`` / ``48;2;r;g;b`` a truecolor.  The standard 16
+        palette slots follow *table* (the theme's mapping, including
+        user edits).  Malformed runs fall back to :func:`_skip_extended_color`
+        so their parameters are never mistaken for SGR codes -
+        ``38;5;196;33m`` still applies the trailing ``33``.
+        """
+        kind = codes[index + 1] if index + 1 < len(codes) else None
+        if kind == 5:
+            number = codes[index + 2] if index + 2 < len(codes) else None
+            if number is None:
+                return index + 1  # truncated "38;5": nothing to apply
+            color = _xterm256(number, table, base_code)
+            if base_code == 30:
+                self._style.fg = color
+            else:
+                self._style.bg = color
+            return index + 2
+        if kind == 2:
+            if index + 5 > len(codes):
+                return len(codes) - 1  # truncated truecolor: swallow rest
+            r = _clamp8(codes[index + 2])
+            g = _clamp8(codes[index + 3])
+            b = _clamp8(codes[index + 4])
+            color = f"#{r:02x}{g:02x}{b:02x}"
+            if base_code == 30:
+                self._style.fg = color
+            else:
+                self._style.bg = color
+            return index + 4  # the run spans 38;2;r;g;b (5 codes)
+        # Unknown or malformed kind: swallow until the next simple code.
+        return _skip_extended_color(codes, index)
 
 
 def _find_partial_start(tail: str) -> int:

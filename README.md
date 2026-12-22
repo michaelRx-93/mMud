@@ -17,7 +17,7 @@ mMud/
 ├── main_window.py       # session pane: output, hotkey row, input, status
 ├── telnet_client.py     # asyncio telnet client (IAC stripping, encoding fallback)
 ├── ssh_client.py        # SSH transport via paramiko (credentials optional)
-├── ansi_parser.py       # incremental ANSI/SGR parser + light/dark palettes
+├── ansi_parser.py       # incremental ANSI/SGR parser: 16/256/truecolor
 ├── history_buffer.py    # command history with draft-preserving Up/Down recall
 ├── profiles.py          # saved profiles, hotkeys, keywords (JSON config dir)
 ├── profile_dialog.py    # profile manager (list + tabbed editor), zMUD-style
@@ -125,6 +125,13 @@ command stays in the box, selected, so Enter repeats it.
   button).  Default is **black**; the ANSI palette switches to a dark set
   on dark pages and a light-readable set on light pages, with an extra
   auto-contrast pass so text never disappears.
+- **Extended ANSI colors**: the classic 16 colors plus **xterm-256**
+  (`38;5;n` / `48;5;n`) and **truecolor** (`38;2;r;g;b` / `48;2;r;g;b`)
+  for both foreground and background.  The standard 16 slots of the
+  256-color palette follow the theme mapping (including Foreground
+  Mapping edits); the 6x6x6 color cube and grayscale ramp are absolute
+  values.  Malformed or truncated runs are swallowed safely, and the
+  auto-contrast guard still applies so extended colors stay readable.
 - **Foreground Mapping**: Options -> Foreground Mapping... edits the 16
   ANSI foreground colors per theme (dark/light page), with Reverse
   Bright/Dim and Set-to-default; saved to `colors.json` and reloaded at
@@ -207,3 +214,6 @@ PNG-compressed `mMud.ico`; macOS turns them into `mMud.icns` via
 - [ ] Right-click paste: off by default (standard menus); on, right-click
       pastes the clipboard with no menu; the choice persists.
 - [ ] Config files are written owner-only (0600) on macOS/Linux.
+- [ ] Extended ANSI: xterm-256 and truecolor fg/bg render; the 16 standard
+      slots follow the theme mapping; chunk-split sequences never leak;
+      malformed runs are swallowed without crashing.
