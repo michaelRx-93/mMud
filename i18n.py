@@ -8,11 +8,9 @@ config directory.  Server-provided text is never translated.
 
 from __future__ import annotations
 
-import json
-import os
-from typing import Callable, Optional
+from typing import Callable
 
-from profiles import config_dir
+from settings import get_setting, set_setting
 
 #: (code, native name) pairs shown in the language menu.
 LANGUAGES: list[tuple[str, str]] = [
@@ -107,6 +105,34 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "Reverse Bright/Dim": {"zh_TW": "反轉明亮/昏暗", "ja": "明暗を反転", "ko": "밝기/어둠 반전"},
     "Set colors to default": {"zh_TW": "顏色重設", "ja": "既定色に戻す", "ko": "기본색으로"},
     "About": {"zh_TW": "關於", "ja": "情報", "ko": "정보"},
+    # -- triggers / timers / font / right-click paste ------------------------
+    "Triggers...": {"zh_TW": "觸發器...", "ja": "トリガー...", "ko": "트리거..."},
+    "Triggers": {"zh_TW": "觸發器", "ja": "トリガー", "ko": "트리거"},
+    "Timers...": {"zh_TW": "計時器...", "ja": "タイマー...", "ko": "타이머..."},
+    "Timers": {"zh_TW": "計時器", "ja": "タイマー", "ko": "타이머"},
+    "Font...": {"zh_TW": "字型...", "ja": "フォント...", "ko": "글꼴..."},
+    "Font": {"zh_TW": "字型", "ja": "フォント", "ko": "글꼴"},
+    "Font:": {"zh_TW": "字型:", "ja": "フォント:", "ko": "글꼴:"},
+    "Size:": {"zh_TW": "大小:", "ja": "サイズ:", "ko": "크기:"},
+    "Text colour:": {"zh_TW": "文字顏色:", "ja": "文字色:", "ko": "글자 색:"},
+    "Pick colour...": {"zh_TW": "選擇顏色...", "ja": "色を選択...", "ko": "색 선택..."},
+    "Automatic colour": {"zh_TW": "自動顏色", "ja": "自動色", "ko": "자동 색"},
+    "Use system default size": {
+        "zh_TW": "使用系統預設大小", "ja": "システム既定のサイズを使用", "ko": "시스템 기본 크기 사용",
+    },
+    "(System default)": {"zh_TW": "(系統預設)", "ja": "(システム既定)", "ko": "(시스템 기본)"},
+    "Enabled": {"zh_TW": "啟用", "ja": "有効", "ko": "사용"},
+    "Seconds": {"zh_TW": "秒數", "ja": "秒", "ko": "초"},
+    "Pattern": {"zh_TW": "模式", "ja": "パターン", "ko": "패턴"},
+    "Command": {"zh_TW": "指令", "ja": "コマンド", "ko": "명령"},
+    "Start": {"zh_TW": "開始", "ja": "開始", "ko": "시작"},
+    "Stop": {"zh_TW": "停止", "ja": "停止", "ko": "정지"},
+    "Right-click Pastes Clipboard": {
+        "zh_TW": "右鍵貼上剪貼簿", "ja": "右クリックでクリップボードを貼り付け", "ko": "오른쪽 클릭으로 클립보드 붙여넣기",
+    },
+    "Timer {name} fired.": {
+        "zh_TW": "計時器 {name} 觸發。", "ja": "タイマー {name} が発火しました。", "ko": "타이머 {name} 실행됨.",
+    },
     # -- status strings -------------------------------------------------------
     "Disconnected.": {"zh_TW": "未連線。", "ja": "切断状態。", "ko": "연결 해제됨."},
     "Session ended - reconnecting...": {
@@ -192,27 +218,13 @@ def set_language(code: str) -> None:
         listener()
 
 
-def settings_path() -> str:
-    return os.path.join(config_dir(), "settings.json")
-
-
 def load_language() -> None:
-    """Apply the persisted language at startup (missing file = English)."""
+    """Apply the persisted language at startup (missing = English)."""
     global _current
-    try:
-        with open(settings_path(), encoding="utf-8") as handle:
-            raw = json.load(handle)
-    except (OSError, ValueError):
-        return
-    if isinstance(raw, dict):
-        code = raw.get("language")
-        if isinstance(code, str) and code in {c for c, _ in LANGUAGES}:
-            _current = code
+    code = get_setting("language")
+    if isinstance(code, str) and code in {c for c, _ in LANGUAGES}:
+        _current = code
 
 
 def save_language() -> None:
-    try:
-        with open(settings_path(), "w", encoding="utf-8") as handle:
-            json.dump({"language": _current}, handle)
-    except OSError:
-        pass
+    set_setting("language", _current)

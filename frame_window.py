@@ -23,9 +23,13 @@ from PySide6.QtWidgets import (
 
 import i18n
 import meta
+from appearance import FontDialog
 from i18n import tr
 from main_window import SessionWindow
 from quick_dialogs import HotkeyDialog, KeywordDialog
+from settings import get_setting, set_setting
+from timers import TimerDialog
+from triggers import TriggerDialog
 
 
 class MudFrame(QMainWindow):
@@ -77,6 +81,16 @@ class MudFrame(QMainWindow):
         options_menu.addAction(
             tr("Keyword Responses..."), self._delegate_keywords
         )
+        options_menu.addAction(tr("Triggers..."), self._delegate_triggers)
+        options_menu.addAction(tr("Timers..."), self._delegate_timers)
+        options_menu.addAction(tr("Font..."), self._delegate_font)
+        options_menu.addSeparator()
+        paste_action = options_menu.addAction(
+            tr("Right-click Pastes Clipboard")
+        )
+        paste_action.setCheckable(True)
+        paste_action.setChecked(bool(get_setting("right_click_paste")))
+        paste_action.toggled.connect(self._on_right_click_paste)
         profiles_action = options_menu.addAction(tr("Profiles..."))
         profiles_action.setShortcut("Ctrl+P")
         profiles_action.triggered.connect(self._delegate_profiles)
@@ -199,18 +213,40 @@ class MudFrame(QMainWindow):
         dialog = HotkeyDialog(self)
         if dialog.exec():
             dialog.save()
-            self._reload_quick_config()
+            self._reload_config()
 
     def _delegate_keywords(self) -> None:
         dialog = KeywordDialog(self)
         if dialog.exec():
             dialog.save()
-            self._reload_quick_config()
+            self._reload_config()
 
-    def _reload_quick_config(self) -> None:
+    def _delegate_triggers(self) -> None:
+        dialog = TriggerDialog(self)
+        if dialog.exec():
+            dialog.save()
+            self._reload_config()
+
+    def _delegate_timers(self) -> None:
+        dialog = TimerDialog(self)
+        if dialog.exec():
+            dialog.save()
+            self._reload_config()
+
+    def _delegate_font(self) -> None:
+        dialog = FontDialog(self)
+        if dialog.exec():
+            dialog.save()
+            self._reload_config()
+
+    def _on_right_click_paste(self, checked: bool) -> None:
+        """Persist the zMUD-style right-click-paste option (default off)."""
+        set_setting("right_click_paste", checked)
+
+    def _reload_config(self) -> None:
         for pane in (w.widget() for w in self._mdi.subWindowList()):
             if isinstance(pane, SessionWindow):
-                pane.reload_quick_config()
+                pane.reload_config()
 
     def _on_about(self) -> None:
         QMessageBox.about(

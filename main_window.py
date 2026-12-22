@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import re
 import threading
+import time
+from collections import deque
 from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -32,6 +35,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QSpinBox,
     QSplitter,
@@ -47,11 +51,14 @@ from ansi_parser import (
     Segment,
     luminance,
     resolve_colors,
+    strip_ansi,
 )
+from appearance import FontDialog, build_font, load_appearance
 from color_map_dialog import ColorMapDialog
 from history_buffer import HistoryBuffer
 import i18n
 from i18n import tr
+import settings as user_settings
 from login_watcher import LoginWatcher
 from profile_dialog import ProfileDialog
 from profiles import (
@@ -64,6 +71,8 @@ from profiles import (
 from quick_dialogs import HotkeyDialog
 from ssh_client import SSHClient
 from telnet_client import TelnetClient
+from timers import TimerBar, TimerSpec
+from triggers import load_triggers, trigger_matches
 
 #: Light text used on dark pages when the server sent no colour.
 _LIGHT_TEXT = "#e8e8e8"
@@ -78,6 +87,129 @@ def default_username() -> str:
         return getpass.getuser()
     except Exception:
         return ""
+
+
+#: ZMUD-style escape notation: "^[" stands for the ESC character (0x1b).
+_ESCAPE_NOTATION_RE = re.compile(r"\^\[")
+
+#: ESC immediately followed by a CSI parameter byte (0x30-0x3f) or final
+#: byte (0x40-0x7e) but *not* its "[" (0x5b): a colour sequence written
+#: without the bracket ("^[31m", "^[m") that still needs one.
+_CSI_NEEDS_BRACKET_RE = re.compile(r"\x1b(?=[\x30-\x3f\x40-\x5a\x5c-\x7e])")
+
+#: A complete CSI escape run (SGR colours etc.) - kept atomic when a
+#: command line is split, so the ";" inside "38;5;75" never breaks it.
+_CSI_RUN_RE = re.compile(r"\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]")
+
+
+def expand_escapes(text: str) -> str:
+    """Replace the ZMUD-style ``^[`` notation with a real ESC (0x1b).
+
+    ``^[`` is the Ctrl-key notation for ESC alone (like ``^M`` for CR),
+    so a CSI sequence is ``^[[31m``.  A sequence written without its
+    bracket (``^[31m``, ``^[m``) still gets one inserted, so ``^[31m``
+    and ``^[[31m`` both mean red and ``^[m`` and ``^[[m`` both reset.
+    Lets commands carry ANSI colours - ``cname ^[38;5;75m蘭吉爾斯^[m``
+    is sent as one line with real escape sequences the MUD understands.
+    """
+    text = _ESCAPE_NOTATION_RE.sub("\x1b", text)
+    return _CSI_NEEDS_BRACKET_RE.sub("\x1b[", text)
+
+
+def split_commands(command: str) -> list[str]:
+    """Split a command box into the lines to send.
+
+    ``^[`` is expanded to a real ESC first, then ``;`` (the zMUD
+    separator used by the input box) and newlines split - but never
+    inside an ANSI escape sequence, so ``cname ^[38;5;75m名字^[m``
+    stays one command instead of being chopped at the ";" of the colour
+    code.  Empty parts are dropped.  Used by the input box, triggers
+    and timers.
+    """
+    text = expand_escapes(command)
+    parts: list[str] = []
+    current: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == "\x1b":
+            run = _CSI_RUN_RE.match(text, index)
+            if run is not None:
+                current.append(run.group(0))  # colour codes are atomic
+                index = run.end()
+                continue
+            current.append(char)  # lone ESC: keep it, move on
+            index += 1
+            continue
+        if char == ";" or char == "\n":
+            part = "".join(current).strip()
+            if part:
+                parts.append(part)
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def copy_selection_to_clipboard(edit: QTextEdit) -> None:
+    """Copy *edit*'s selection to the clipboard (idempotent, verified).
+
+    ``copy()`` is tried first; when the clipboard still does not hold the
+    selection the text is set directly, so platform quirks in ``copy()``
+    can never leave the clipboard empty or stale.
+    """
+    cursor = edit.textCursor()
+    if not cursor.hasSelection():
+        return
+    text = cursor.selection().toPlainText()
+    clip = QApplication.clipboard()
+    if clip.text() == text:
+        return
+    edit.copy()
+    if clip.text() != text:
+        clip.setText(text)
+
+
+class _LogEdit(QTextEdit):
+    """Output pane that auto-copies its selection (zMUD-style).
+
+    Selecting text in the log copies it to the clipboard as soon as the
+    mouse button comes up - or while a drag is still growing the
+    selection.  The pane's ``copyAvailable`` monitor is the backstop for
+    platforms where these events take a different route.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._copy_scheduled = False
+
+    def _auto_copy_soon(self) -> None:
+        """Coalesce the many singleShot copies a fast drag would queue."""
+        if self._copy_scheduled:
+            return
+        self._copy_scheduled = True
+
+        def run() -> None:
+            self._copy_scheduled = False
+            copy_selection_to_clipboard(self)
+
+        QTimer.singleShot(0, run)
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+        super().mouseReleaseEvent(event)
+        # Drag, double-click word and triple-click line all end here.
+        self._auto_copy_soon()
+
+    def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
+        super().mouseMoveEvent(event)
+        if event.buttons() & Qt.LeftButton:
+            self._auto_copy_soon()
 
 
 @dataclass
@@ -188,8 +320,10 @@ class CommandInput(QLineEdit):
     The recall behaviour is injected by the session pane through the two
     callbacks below; this widget never talks to the network itself.  When
     the callbacks are installed, Up/Down are always consumed so the cursor
-    never jumps around inside a single-line box.  A right-click pastes the
-    clipboard directly (no menu).
+    never jumps around inside a single-line box.  Right-click pastes the
+    clipboard directly while the zMUD-style "right-click pastes" option
+    is on (off by default); with the option off the standard Qt menu is
+    shown.
     """
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
@@ -199,11 +333,14 @@ class CommandInput(QLineEdit):
         self.on_key: Optional[Callable[[], None]] = None
 
     def contextMenuEvent(self, event) -> None:  # type: ignore[override]
-        """Right-click in the command box pastes the clipboard directly."""
-        clip = QApplication.clipboard().text()
-        if clip:
-            self.insert(clip)
-        event.accept()
+        """Right-click: paste the clipboard directly when enabled."""
+        if user_settings.get_setting("right_click_paste"):
+            clip = QApplication.clipboard().text()
+            if clip:
+                self.insert(clip)
+            event.accept()
+        else:
+            super().contextMenuEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if self.on_key is not None:
@@ -273,6 +410,15 @@ class SessionWindow(QWidget):
         self._split_active = False
         self._keywords = load_keywords()
         self._hotkeys = load_hotkeys()
+        self._triggers = load_triggers()
+        self._user_fg: Optional[str] = None
+        #: (monotonic time, line) of commands this pane just sent; used to
+        #: break trigger echo loops (a command containing its own pattern).
+        self._sent_guard: deque[tuple[float, str]] = deque(maxlen=32)
+        #: Selection-poll state for the auto-copy monitor (see
+        #: _on_copy_available / _monitor_copy).
+        self._last_copied_text: Optional[str] = None
+        self._copy_stable_ticks = 0
 
         self._build_ui()
 
@@ -290,11 +436,12 @@ class SessionWindow(QWidget):
 
         # Output: two read-only views sharing one document inside a
         # splitter.  Normally only the bottom (live) pane is shown;
-        # scrolling up splits the page (see _on_scroll).
-        self._top_edit = QTextEdit(self)
+        # scrolling up splits the page (see _on_scroll).  Both are
+        # _LogEdit so a mouse selection auto-copies (zMUD-style).
+        self._top_edit = _LogEdit(self)
         self._top_edit.setObjectName("outputTop")
         self._top_edit.setReadOnly(True)
-        self._bottom_edit = QTextEdit(self)
+        self._bottom_edit = _LogEdit(self)
         self._bottom_edit.setObjectName("outputLog")
         self._bottom_edit.setReadOnly(True)
         self._bottom_edit.setDocument(self._top_edit.document())
@@ -330,6 +477,12 @@ class SessionWindow(QWidget):
         hotkey_row.addWidget(self._hotkey_config_button)
         layout.addLayout(hotkey_row)
 
+        # Repeat timers (zMUD-style) between the hotkeys and the input;
+        # hidden while no timers are configured.
+        self._timer_bar = TimerBar(self)
+        self._timer_bar.fire_handler = self._fire_timer
+        layout.addWidget(self._timer_bar)
+
         self._input = CommandInput(self)
         self._input.setObjectName("commandInput")
         self._input.setPlaceholderText(tr("Type a command and press Enter"))
@@ -354,9 +507,24 @@ class SessionWindow(QWidget):
         # keys would be swallowed silently instead of reaching the input.
         self._top_edit.setFocusPolicy(Qt.NoFocus)
         self._bottom_edit.setFocusPolicy(Qt.NoFocus)
-        # Selections are copied to the clipboard when the mouse is
-        # released (copyAvailable only fires once, at the first character
-        # of a drag, so it cannot be used for this).
+        # Right-click on the output: paste the clipboard into the command
+        # box when the option is on (default off), otherwise a menu with
+        # Copy - the manual fallback next to the automatic copy.
+        for edit in (self._top_edit, self._bottom_edit):
+            edit.setContextMenuPolicy(Qt.CustomContextMenu)
+            edit.customContextMenuRequested.connect(
+                lambda _pos, e=edit: self._on_log_context_menu(e, _pos)
+            )
+
+        # Auto-copy backstop: copyAvailable fires once when a selection
+        # appears and once when it disappears; while a selection lives, a
+        # short poll keeps the clipboard in sync as the selection grows -
+        # mouse-event delivery alone proved unreliable across platforms.
+        self._copy_monitor = QTimer(self)
+        self._copy_monitor.setInterval(150)
+        self._copy_monitor.timeout.connect(self._monitor_copy)
+        for edit in (self._top_edit, self._bottom_edit):
+            edit.copyAvailable.connect(self._on_copy_available)
 
         # Idle keep-alive: after IDLE_PREVENTION_SECONDS of input silence,
         # send a blank line so the server does not time us out.
@@ -365,6 +533,7 @@ class SessionWindow(QWidget):
         self._idle_timer.timeout.connect(self._idle_keepalive)
 
         i18n.on_language_change(self._refresh_chrome)
+        self.apply_appearance()
 
     # -- status / output ----------------------------------------------------
 
@@ -374,6 +543,10 @@ class SessionWindow(QWidget):
         * Window activation (clicking the app) focuses the input.
         * Mouse presses on the output edits re-focus the input, deferred so
           the edit's own press handling cannot steal focus back.
+
+        Auto-copy of output selections lives in :class:`_LogEdit` and the
+        ``copyAvailable`` monitor instead - mouse-event delivery on the
+        read-only log proved unreliable across platforms.
         """
         if event.type() == QEvent.WindowActivate and watched is self:
             self._input.setFocus()
@@ -382,43 +555,67 @@ class SessionWindow(QWidget):
             and watched is not self._input
         ):
             QTimer.singleShot(0, self._input.setFocus)
-        elif (
-            event.type() == QEvent.MouseMove
-            and watched in (self._top_edit, self._bottom_edit)
-            and event.buttons() & Qt.LeftButton
-        ):
-            # Mid-drag: copy the (growing) selection at idle so the
-            # clipboard ends up with the final text even if the release
-            # event takes a different path on some platforms.
-            QTimer.singleShot(0, lambda w=watched: self._copy_selection(w))
-        elif (
-            event.type() == QEvent.MouseButtonRelease
-            and watched in (self._top_edit, self._bottom_edit)
-        ):
-            # End of a drag/word/line selection: copy it automatically.
-            self._copy_selection(watched)
         return super().eventFilter(watched, event)
 
-    def _copy_selection(self, edit) -> None:
-        """Copy the edit's current selection, if any (idempotent).
+    def _on_copy_available(self, available: bool) -> None:
+        """Track selections: poll the clipboard while one is alive."""
+        if available:
+            # Force the first poll tick to copy (a new selection always
+            # wins, even when its text equals an older one).
+            self._last_copied_text = None
+            self._copy_stable_ticks = 0
+            self._copy_monitor.start()
+        else:
+            self._copy_monitor.stop()
 
-        Verifies the clipboard really received the text and falls back to
-        setting it directly, so platform quirks in ``copy()`` cannot leave
-        the clipboard empty or stale.
+    def _monitor_copy(self) -> None:
+        """Keep the clipboard in sync with whichever pane holds a selection.
+
+        Polls while a selection is alive; once the selection stops changing
+        for ~1.2 s the polling stops (the copy is final by then), so a
+        lingering selection can never stomp the clipboard of another
+        application.
         """
-        cursor = edit.textCursor()
-        if not cursor.hasSelection():
+        for edit in (self._top_edit, self._bottom_edit):
+            cursor = edit.textCursor()
+            if not cursor.hasSelection():
+                continue
+            text = cursor.selection().toPlainText()
+            if text == self._last_copied_text:
+                self._copy_stable_ticks += 1
+                if self._copy_stable_ticks >= 8:  # ~1.2 s unchanged
+                    self._copy_monitor.stop()
+                return
+            self._last_copied_text = text
+            self._copy_stable_ticks = 0
+            copy_selection_to_clipboard(edit)
+
+    def _on_log_context_menu(self, edit: QTextEdit, pos) -> None:
+        """Right-click on the output: paste, or a Copy menu (option off).
+
+        With the zMUD-style "right-click pastes" option on, the clipboard
+        is inserted into the command box directly (the log itself is
+        read-only); with the option off a small menu offers Copy, the
+        manual fallback next to the automatic copy.
+        """
+        if user_settings.get_setting("right_click_paste"):
+            clip = QApplication.clipboard().text()
+            if clip:
+                self._input.insert(clip)
             return
-        edit.copy()
-        text = cursor.selection().toPlainText()
-        if QApplication.clipboard().text() != text:
-            QApplication.clipboard().setText(text)
+        menu = QMenu(self)
+        copy_action = menu.addAction(tr("Copy"))
+        copy_action.setEnabled(bool(edit.textCursor().hasSelection()))
+        chosen = menu.exec(edit.mapToGlobal(pos))
+        if chosen is copy_action:
+            edit.copy()
 
     def _refresh_chrome(self) -> None:
         """Live-update pane labels after a language switch."""
         self._input.setPlaceholderText(tr("Type a command and press Enter"))
         if self._hotkey_config_button is not None:
             self._hotkey_config_button.setText(tr("Hotkeys..."))
+        self._timer_bar.refresh_labels()
 
     def _set_status(self, message: str) -> None:
         self.status_changed.emit(message)
@@ -444,6 +641,7 @@ class SessionWindow(QWidget):
             self._append_segment(segment)
         self._handle_login(text)
         self._fire_keywords(text)
+        self._fire_triggers(text)
 
     def _append_segment(self, segment: Segment) -> None:
         cursor = self._output.textCursor()
@@ -504,6 +702,13 @@ class SessionWindow(QWidget):
             style.fg, style.bg if style.bg is not None else self._page_background,
             style.inverse,
         )
+        if style.fg is None and self._user_fg:
+            # The personal text colour applies to uncolored text only;
+            # server-chosen ANSI colours always win.  The contrast guard
+            # still applies so the choice can never make text invisible.
+            fg = self._user_fg
+            if bg is not None and abs(luminance(fg) - luminance(bg)) < 60:
+                fg = _LIGHT_TEXT if luminance(bg) < 128 else DEFAULT_FG
         fmt.setForeground(QColor(fg))
         if bg is not None:
             fmt.setBackground(QColor(bg))
@@ -521,7 +726,10 @@ class SessionWindow(QWidget):
         self._bottom_edit.setStyleSheet(style)
         dark = luminance(hex_color) < 128
         self._parser.set_dark_mode(dark)
-        self._default_fg = _LIGHT_TEXT if dark else DEFAULT_FG
+        auto_fg = _LIGHT_TEXT if dark else DEFAULT_FG
+        # The personal text colour (Options -> Font...) wins over the
+        # theme default for uncolored text.
+        self._default_fg = self._user_fg or auto_fg
 
     # -- hotkeys / keywords / idle -------------------------------------------
 
@@ -541,7 +749,7 @@ class SessionWindow(QWidget):
         dialog = HotkeyDialog(self)
         if dialog.exec() == QDialog.Accepted:
             dialog.save()
-            self.reload_quick_config()
+            self.reload_config()
 
     def _fire_keywords(self, text: str) -> None:
         """Auto-send the configured response when a keyword is caught."""
@@ -549,12 +757,60 @@ class SessionWindow(QWidget):
             if keyword and keyword in text and response:
                 self._send_line(response)
 
-    def reload_quick_config(self) -> None:
-        """Re-read keywords and hotkey names after a config dialog saved."""
+    def _fire_triggers(self, text: str) -> None:
+        """Send configured commands when server text matches (zMUD-style).
+
+        Matching is per visible line (ANSI escapes stripped), like zMUD
+        triggers.  Lines identical to a command this pane just sent are
+        skipped for two seconds, so a command that contains its own
+        trigger pattern cannot echo-loop.
+        """
+        plain = strip_ansi(text)
+        if not plain.strip():
+            return
+        now = time.monotonic()
+        while self._sent_guard and now - self._sent_guard[0][0] > 2.0:
+            self._sent_guard.popleft()
+        guard = {line for _, line in self._sent_guard}
+        for line in plain.splitlines():
+            for trigger in self._triggers:
+                if (
+                    trigger.enabled
+                    and trigger.pattern
+                    and line not in guard
+                    and trigger_matches(trigger.pattern, line)
+                ):
+                    for part in split_commands(trigger.command):
+                        if self._send_line(part):
+                            self._sent_guard.append((now, part))
+
+    def _fire_timer(self, spec: TimerSpec) -> None:
+        """A repeat timer reached zero: send its commands, it restarts."""
+        for part in split_commands(spec.command):
+            self._send_line(part)
+        self._reset_idle()
+        self._set_status(tr("Timer {name} fired.", name=spec.name))
+
+    def reload_config(self) -> None:
+        """Re-read quick config after a dialog saved."""
         self._keywords = load_keywords()
         self._hotkeys = load_hotkeys()
+        self._triggers = load_triggers()
         for button, entry in zip(self._hotkey_buttons, self._hotkeys):
             button.setText(entry["name"])
+        self._timer_bar.reload()
+        self.apply_appearance()
+
+    def apply_appearance(self) -> None:
+        """Apply the saved personal font/colour (Options -> Font...)."""
+        appearance = load_appearance()
+        font = build_font(appearance)
+        default_font = QApplication.font()
+        for edit in (self._top_edit, self._bottom_edit):
+            edit.setFont(font if font is not None else default_font)
+        self._input.setFont(font if font is not None else default_font)
+        self._user_fg = appearance.text_color or None
+        self._apply_background(self._page_background)
 
     def _reset_idle(self) -> None:
         if self._client is not None and self._client.is_connected:
@@ -583,19 +839,26 @@ class SessionWindow(QWidget):
             self._send_line("")  # bare line, like a terminal
             return
         # Like zMUD, ";" separates commands: "l;buy re;put re back"
-        # sends three lines in order.
-        for part in (p.strip() for p in command.split(";")):
-            if part:
-                self._send_line(part)
+        # sends three lines in order.  Escape sequences stay atomic and
+        # the "^[" notation becomes a real ESC, so a colour code's own
+        # ";" never chops the command in half.
+        for part in split_commands(command):
+            self._send_line(part)
         self._history.add(command)
         # Keep the command visible and selected so pressing Enter again
         # simply repeats it.
         self._input.selectAll()
 
     def _send_line(self, line: str) -> bool:
-        """Queue *line* on the network thread; False when not connected."""
+        """Queue *line* on the network thread; False when not connected.
+
+        The ZMUD-style ``^[`` notation is expanded to a real ESC here,
+        so every sender (input, hotkeys, keywords, triggers, timers,
+        auto-login) can carry ANSI colours.
+        """
         if self._client is None or not self._client.is_connected:
             return False
+        line = expand_escapes(line)
         assert self._loop is not None
         future = asyncio.run_coroutine_threadsafe(
             self._client.send_command(line), self._loop
@@ -803,6 +1066,7 @@ class SessionWindow(QWidget):
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         self._teardown_client()
+        self._copy_monitor.stop()
         if self._loop_thread is not None:
             self._loop_thread.stop()
         super().closeEvent(event)
