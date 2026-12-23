@@ -67,7 +67,13 @@ def profiles_path() -> str:
 
 
 def load_profiles() -> list[Profile]:
-    """Read stored profiles; a missing or corrupt file yields ``[]``."""
+    """Read stored profiles; a missing or corrupt file yields ``[]``.
+
+    Ids are deduplicated on the way in: an older build let two profiles
+    share an id (the id field is freely editable), and the id is the key
+    profiles are matched by - duplicates made one profile overwrite
+    another.  Existing files are migrated transparently.
+    """
     try:
         with open(profiles_path(), encoding="utf-8") as handle:
             raw = json.load(handle)
@@ -80,12 +86,43 @@ def load_profiles() -> list[Profile]:
             profiles.append(
                 Profile(**{k: v for k, v in item.items() if k in known})
             )
+    return dedupe_profiles(profiles)
+
+
+def dedupe_profiles(profiles: list[Profile]) -> list[Profile]:
+    """Give every profile a unique, non-empty id (modifies in place).
+
+    The first profile keeps its id; later collisions get a numeric
+    suffix (``Saint``, ``Saint-2``, ``Saint-3``) and empty ids get
+    ``pN``.  Every other field is untouched.  Returns the same list.
+    """
+    used: set[str] = set()
+    counter = 1
+    for profile in profiles:
+        base = profile.id.strip()
+        if not base:
+            while f"p{counter}" in used:
+                counter += 1
+            base = f"p{counter}"
+            counter += 1
+        candidate = base
+        suffix = 1
+        while candidate in used:
+            suffix += 1
+            candidate = f"{base}-{suffix}"
+        used.add(candidate)
+        profile.id = candidate
     return profiles
 
 
 def save_profiles(profiles: list[Profile]) -> None:
-    """Write *profiles* as JSON (best effort; never raises)."""
+    """Write *profiles* as JSON (best effort; never raises).
+
+    Ids are deduplicated first (in place) so the file never contains two
+    profiles with the same key.
+    """
     try:
+        dedupe_profiles(profiles)
         write_private_json(
             profiles_path(), [dataclasses.asdict(p) for p in profiles]
         )
