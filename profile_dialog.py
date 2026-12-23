@@ -164,7 +164,7 @@ class ProfileDialog(QDialog):
     # -- list handling --------------------------------------------------------
 
     def _populate(self) -> None:
-        selected_id = self._selected.id if self._selected else None
+        selected = self._selected
         self._list.blockSignals(True)
         self._list.clear()
         items = []
@@ -174,9 +174,11 @@ class ProfileDialog(QDialog):
             )
             self._list.addTopLevelItem(item)
             items.append(item)
+        # Select by object identity: the id is editable and can be shared
+        # by two profiles, so matching on it could highlight the wrong row.
         index = 0
         for i, profile in enumerate(self._profiles):
-            if profile.id == selected_id:
+            if profile is selected:
                 index = i
                 break
         if items:

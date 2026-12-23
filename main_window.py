@@ -912,8 +912,11 @@ class SessionWindow(QWidget):
     def _persist_current_profile(self) -> None:
         if self._current_profile is None:
             return
+        # Match by object identity, never by id: the id field is freely
+        # editable and two profiles can share one, which would otherwise
+        # make this overwrite the wrong profile (the reported bug).
         for i, profile in enumerate(self._profiles):
-            if profile.id == self._current_profile.id:
+            if profile is self._current_profile:
                 self._profiles[i] = self._current_profile
                 break
         else:
@@ -929,7 +932,9 @@ class SessionWindow(QWidget):
 
     def _on_reconnect(self) -> None:
         if self._last_spec.host:
-            self._connect(self._last_spec)
+            # Keep the profile association so auto-login keeps persisting
+            # to the same profile after a reconnect.
+            self._connect(self._last_spec, self._current_profile)
         else:
             self._on_connect_menu()
 
