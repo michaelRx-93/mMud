@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from profiles import Profile
+from profiles import Profile, new_uid
 from i18n import tr
 
 
@@ -62,8 +62,8 @@ class ProfileDialog(QDialog):
         hint.setWordWrap(True)
         left.addWidget(hint)
         self._list = QTreeWidget()
-        self._list.setColumnCount(3)
-        self._list.setHeaderLabels(["ID", "Char", "Title"])
+        self._list.setColumnCount(2)
+        self._list.setHeaderLabels(["Title", "Char"])
         self._list.setRootIsDecorated(False)
         self._list.currentItemChanged.connect(self._on_item_changed)
         self._list.itemDoubleClicked.connect(self._on_double_click)
@@ -82,7 +82,6 @@ class ProfileDialog(QDialog):
         self._tabs = QTabWidget()
         connection = QWidget()
         form = QFormLayout(connection)
-        self._id_edit = QLineEdit()
         self._title_edit = QLineEdit()
         self._host_edit = QLineEdit()
         self._host_edit.setPlaceholderText("e.g. saint.spike.tw")
@@ -100,7 +99,6 @@ class ProfileDialog(QDialog):
         self._ssh_key_edit = QLineEdit()
         self._ssh_key_edit.setPlaceholderText(tr("optional private key path"))
 
-        form.addRow(tr("ID:"), self._id_edit)
         form.addRow(tr("Title:"), self._title_edit)
         form.addRow(tr("Host:"), self._host_edit)
         form.addRow(tr("Port:"), self._port_spin)
@@ -135,7 +133,6 @@ class ProfileDialog(QDialog):
         self._connect_button.clicked.connect(self._on_connect)
         self._cancel_button.clicked.connect(self.reject)
 
-        self._id_edit.textChanged.connect(self._write_fields)
         self._title_edit.textChanged.connect(self._write_fields)
         self._host_edit.textChanged.connect(self._write_fields)
         self._port_spin.valueChanged.connect(self._write_fields)
@@ -169,16 +166,14 @@ class ProfileDialog(QDialog):
         self._list.clear()
         items = []
         for profile in self._profiles:
-            item = QTreeWidgetItem(
-                [profile.id, profile.character, profile.title]
-            )
+            item = QTreeWidgetItem([profile.title, profile.character])
             self._list.addTopLevelItem(item)
             items.append(item)
-        # Select by object identity: the id is editable and can be shared
-        # by two profiles, so matching on it could highlight the wrong row.
+        # Select by the internal uid (unique by construction), falling back
+        # to the first row when nothing matches.
         index = 0
         for i, profile in enumerate(self._profiles):
-            if profile is selected:
+            if selected is not None and profile.uid == selected.uid:
                 index = i
                 break
         if items:
@@ -209,7 +204,6 @@ class ProfileDialog(QDialog):
 
     def _load_fields(self, profile: Profile) -> None:
         self._loading = True
-        self._id_edit.setText(profile.id)
         self._title_edit.setText(profile.title)
         self._host_edit.setText(profile.host)
         self._port_spin.setValue(profile.port)
@@ -226,7 +220,6 @@ class ProfileDialog(QDialog):
     def _write_fields(self) -> None:
         if self._loading or self._selected is None:
             return
-        self._selected.id = self._id_edit.text().strip()
         self._selected.title = self._title_edit.text()
         self._selected.host = self._host_edit.text().strip()
         self._selected.port = self._port_spin.value()
@@ -243,16 +236,9 @@ class ProfileDialog(QDialog):
 
     # -- buttons ----------------------------------------------------------------
 
-    def _next_id(self) -> str:
-        existing = {p.id for p in self._profiles}
-        number = 1
-        while f"p{number}" in existing:
-            number += 1
-        return f"p{number}"
-
     def _on_new(self) -> None:
         self._write_fields()
-        profile = Profile(id=self._next_id())
+        profile = Profile(uid=new_uid())
         self._profiles.append(profile)
         self._selected = profile
         self._populate()
@@ -261,7 +247,7 @@ class ProfileDialog(QDialog):
         if self._selected is None:
             return
         clone = dataclasses.replace(
-            self._selected, id=self._next_id(), login_prompts=list(
+            self._selected, uid=new_uid(), login_prompts=list(
                 self._selected.login_prompts
             )
         )
@@ -275,7 +261,7 @@ class ProfileDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Delete profile",
-            f"Delete profile {self._selected.id!r}?",
+            f"Delete profile {self._selected.title or '(untitled)'!r}?",
         )
         if answer != QMessageBox.Yes:
             return
