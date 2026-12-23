@@ -912,11 +912,10 @@ class SessionWindow(QWidget):
     def _persist_current_profile(self) -> None:
         if self._current_profile is None:
             return
-        # Match by object identity, never by id: the id field is freely
-        # editable and two profiles can share one, which would otherwise
-        # make this overwrite the wrong profile (the reported bug).
+        # Match by the internal uid (unique by construction), so this can
+        # never overwrite a different profile.
         for i, profile in enumerate(self._profiles):
-            if profile is self._current_profile:
+            if profile.uid == self._current_profile.uid:
                 self._profiles[i] = self._current_profile
                 break
         else:

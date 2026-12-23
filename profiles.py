@@ -13,6 +13,7 @@ import dataclasses
 import json
 import os
 import sys
+import uuid
 from dataclasses import dataclass, field
 
 
@@ -20,8 +21,8 @@ from dataclasses import dataclass, field
 class Profile:
     """One saved connection definition."""
 
-    id: str = ""
-    title: str = ""
+    uid: str = ""  # internal unique key (random, never shown to the user)
+    title: str = ""  # user-facing profile name
     character: str = ""  # MUD login name (validated inside the tunnel)
     password: str = ""  # MUD login password
     transport: str = "telnet"
@@ -66,13 +67,19 @@ def profiles_path() -> str:
     return os.path.join(config_dir(), "profiles.json")
 
 
+def new_uid() -> str:
+    """A fresh internal profile key: random, unique, never shown."""
+    return uuid.uuid4().hex
+
+
 def load_profiles() -> list[Profile]:
     """Read stored profiles; a missing or corrupt file yields ``[]``.
 
-    Ids are deduplicated on the way in: an older build let two profiles
-    share an id (the id field is freely editable), and the id is the key
-    profiles are matched by - duplicates made one profile overwrite
-    another.  Existing files are migrated transparently.
+    Every profile gets a unique internal ``uid`` - the key profiles are
+    matched by - so two profiles can never overwrite each other again.
+    Older files are migrated transparently: the removed user-facing
+    ``id`` label becomes the title when no title was set, and a ``uid``
+    is generated for profiles that predate the field.
     """
     try:
         with open(profiles_path(), encoding="utf-8") as handle:
@@ -82,47 +89,35 @@ def load_profiles() -> list[Profile]:
     known = {f.name for f in dataclasses.fields(Profile)}
     profiles: list[Profile] = []
     for item in raw if isinstance(raw, list) else []:
-        if isinstance(item, dict):
-            profiles.append(
-                Profile(**{k: v for k, v in item.items() if k in known})
-            )
-    return dedupe_profiles(profiles)
-
-
-def dedupe_profiles(profiles: list[Profile]) -> list[Profile]:
-    """Give every profile a unique, non-empty id (modifies in place).
-
-    The first profile keeps its id; later collisions get a numeric
-    suffix (``Saint``, ``Saint-2``, ``Saint-3``) and empty ids get
-    ``pN``.  Every other field is untouched.  Returns the same list.
-    """
-    used: set[str] = set()
-    counter = 1
-    for profile in profiles:
-        base = profile.id.strip()
-        if not base:
-            while f"p{counter}" in used:
-                counter += 1
-            base = f"p{counter}"
-            counter += 1
-        candidate = base
-        suffix = 1
-        while candidate in used:
-            suffix += 1
-            candidate = f"{base}-{suffix}"
-        used.add(candidate)
-        profile.id = candidate
+        if not isinstance(item, dict):
+            continue
+        data = {k: v for k, v in item.items() if k in known}
+        # Migrate the old "id" label into the title when none was set.
+        if not str(data.get("title", "")).strip():
+            legacy = str(item.get("id", "")).strip()
+            if legacy:
+                data["title"] = legacy
+        profiles.append(Profile(**data))
+    _ensure_uids(profiles)
     return profiles
 
 
-def save_profiles(profiles: list[Profile]) -> None:
-    """Write *profiles* as JSON (best effort; never raises).
+def _ensure_uids(profiles: list[Profile]) -> None:
+    """Give every profile a unique, non-empty internal uid (in place)."""
+    seen: set[str] = set()
+    for profile in profiles:
+        uid = profile.uid.strip()
+        if not uid or uid in seen:
+            uid = new_uid()
+            while uid in seen:  # uuid4 is unique; belt-and-braces anyway
+                uid = new_uid()
+        profile.uid = uid
+        seen.add(uid)
 
-    Ids are deduplicated first (in place) so the file never contains two
-    profiles with the same key.
-    """
+
+def save_profiles(profiles: list[Profile]) -> None:
+    """Write *profiles* as JSON (best effort; never raises)."""
     try:
-        dedupe_profiles(profiles)
         write_private_json(
             profiles_path(), [dataclasses.asdict(p) for p in profiles]
         )

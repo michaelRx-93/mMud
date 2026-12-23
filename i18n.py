@@ -73,7 +73,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh_TW": "雙擊下方設定檔即可連線。", "ja": "下のプロファイルをダブルクリックで接続。",
         "ko": "아래 프로필을 더블클릭하면 연결합니다.",
     },
-    "ID:": {"ja": "ID:", "ko": "ID:"},
     "Title:": {"zh_TW": "標題:", "ja": "タイトル:", "ko": "제목:"},
     "Character:": {"zh_TW": "角色:", "ja": "キャラクター:", "ko": "캐릭터:"},
     "SSH user:": {"zh_TW": "SSH 使用者:", "ja": "SSH ユーザー:", "ko": "SSH 사용자:"},
