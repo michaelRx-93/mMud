@@ -1,0 +1,33 @@
+name: Build MSIX
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-build.txt
+
+      - name: Render icons and MSIX logo assets
+        run: python tools/make_icons.py
+
+      - name: Build onedir executable
+        run: pyinstaller --noconfirm --clean --onedir --windowed --name mMud --icon mMud.ico app.py
+
+      - name: Pack MSIX
+        run: python tools/make_msix.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mMud-msix
+          path: dist/mMud.msix
