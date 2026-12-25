@@ -1,8 +1,9 @@
 """Render mMud's painted "M" icon into build assets.
 
-Writes ``icon_<size>.png`` for 16..1024 (iconset input on macOS) and a
-PNG-compressed ``mMud.ico`` (Vista+, works for the Windows bundle).  Run
-from the project root with a venv that has PySide6 installed.
+Writes ``icon_<size>.png`` for 16..1024 (iconset input on macOS), a
+PNG-compressed ``mMud.ico`` (Vista+, works for the Windows bundle) and
+the logo set the Microsoft Store MSIX package needs (``msix/Assets``).
+Run from the project root with a venv that has PySide6 installed.
 """
 
 from __future__ import annotations
@@ -11,7 +12,8 @@ import os
 import struct
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
@@ -21,6 +23,13 @@ import app as app_module
 #: Sizes needed by iconutil (macOS iconset) and the .ico directory.
 PNG_SIZES = [16, 32, 64, 128, 256, 512, 1024]
 ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
+
+#: Logo sizes the MSIX package/manifest references (written to msix/Assets).
+MSIX_ASSETS = {
+    "StoreLogo.png": 50,
+    "Square44x44Logo.png": 44,
+    "Square150x150Logo.png": 150,
+}
 
 
 def write_ico(path: str, images: list[tuple[int, bytes]]) -> None:
@@ -53,7 +62,11 @@ def main() -> None:
         with open(png_path, "rb") as handle:
             blobs[size] = handle.read()
     write_ico("mMud.ico", [(size, blobs[size]) for size in ICO_SIZES])
-    print("wrote icon_*.png and mMud.ico")
+    assets = os.path.join(ROOT, "msix", "Assets")
+    os.makedirs(assets, exist_ok=True)
+    for name, size in MSIX_ASSETS.items():
+        icon.pixmap(size, size).save(os.path.join(assets, name))
+    print("wrote icon_*.png, mMud.ico and msix/Assets/ store logos")
 
 
 if __name__ == "__main__":
