@@ -113,3 +113,15 @@ def test_bare_hash_not_consumed():
     variables, aliases = _stores()
     result = interpret_command("#", variables, aliases)
     assert not result.consumed
+
+
+def test_var_brace_wrapped_value_is_stripped():
+    variables, aliases = _stores()
+    # zMUD stores "#VAR hero {SANITY}" as SANITY - the braces are the
+    # value's grouping, not part of it (same rule as #ALIAS bodies).
+    result = interpret_command("#VAR hero {SANITY}", variables, aliases)
+    assert result.consumed
+    assert variables.get("hero") == "SANITY"
+    # A value that is not fully brace-wrapped is kept verbatim.
+    interpret_command("#VAR mix {a}b", variables, aliases)
+    assert variables.get("mix") == "{a}b"

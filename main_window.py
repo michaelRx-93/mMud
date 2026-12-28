@@ -24,12 +24,14 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, QRect, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
     QKeyEvent,
     QKeySequence,
+    QPainter,
+    QPixmap,
     QShortcut,
     QTextCharFormat,
     QTextCursor,
@@ -63,6 +65,13 @@ from ansi_parser import (
     strip_ansi,
 )
 from appearance import FontDialog, build_font, load_appearance
+from background import (
+    DEFAULT_TRANSPARENCY,
+    alpha_for_transparency,
+    fit_rect,
+    load_background_settings,
+    load_pixmap,
+)
 from color_map_dialog import ColorMapDialog
 from completion import Completer, WORD_BANK_LIMIT, words_from_text
 from gauges import GaugeRow, load_gauges
@@ -157,14 +166,16 @@ def split_commands(command: str) -> list[str]:
     separator used by the input box) and newlines split - but never
     inside an ANSI escape sequence, so ``cname ^[38;5;75m名字^[m``
     stays one command instead of being chopped at the ";" of the colour
-    code.  Empty parts are dropped.  Used by the input box, triggers
-    and timers.
+    code, and never inside a ``{…}`` body, so ``#ALIAS g {look;get
+    gold}`` keeps its whole body intact (zMUD grouping).  Empty parts
+    are dropped.  Used by the input box, triggers and timers.
     """
     text = expand_escapes(command)
     parts: list[str] = []
     current: list[str] = []
     index = 0
     length = len(text)
+    depth = 0  # "{…}" nesting: separators inside a body belong to it
     while index < length:
         char = text[index]
         if char == "\x1b":
@@ -176,7 +187,17 @@ def split_commands(command: str) -> list[str]:
             current.append(char)  # lone ESC: keep it, move on
             index += 1
             continue
-        if char == ";" or char == "\n":
+        if char == "{":
+            depth += 1
+            current.append(char)
+            index += 1
+            continue
+        if char == "}":
+            depth = max(0, depth - 1)  # an unbalanced "}" never goes negative
+            current.append(char)
+            index += 1
+            continue
+        if depth == 0 and (char == ";" or char == "\n"):
             part = "".join(current).strip()
             if part:
                 parts.append(part)
@@ -480,6 +501,13 @@ class SessionWindow(QWidget):
         self._recent_words: deque[str] = deque(maxlen=WORD_BANK_LIMIT)
         self._reconnect_attempts = 0
         self._user_disconnected = False
+        # v0.3.0 backdrop: the configured image (None when unset or
+        # corrupt), its fit mode and the terminal transparency; refreshed
+        # by _apply_background and painted by paintEvent.
+        self._bg_pixmap: Optional[QPixmap] = None
+        self._bg_path = ""
+        self._bg_fit = "fill"
+        self._bg_transparency = DEFAULT_TRANSPARENCY
         self._user_fg: Optional[str] = None
         #: (monotonic time, line) of commands this pane just sent; used to
         #: break trigger echo loops (a command containing its own pattern).
@@ -813,9 +841,30 @@ class SessionWindow(QWidget):
         return fmt
 
     def _apply_background(self, hex_color: str) -> None:
-        """Set the output page color and switch the ANSI palette to match."""
+        """Set the output page color and switch the ANSI palette to match.
+
+        With a background image configured (and loadable) the page edits
+        get a translucent ``#AARRGGBB`` background so the image - painted
+        behind them by :meth:`paintEvent` - shows through the text; a
+        missing or corrupt file falls back to the solid color, so the
+        feature can never break a session.
+        """
         self._page_background = hex_color
-        style = f"background-color: {hex_color};"
+        path, fit, transparency = load_background_settings()
+        if path != self._bg_path or self._bg_pixmap is None:
+            self._bg_path = path
+            self._bg_pixmap = load_pixmap(path)  # None: missing/corrupt
+        self._bg_fit = fit
+        self._bg_transparency = transparency
+        if self._bg_pixmap is not None:
+            alpha = alpha_for_transparency(transparency)
+            color = QColor(hex_color)
+            style = (
+                f"background-color: #{alpha:02x}"
+                f"{color.red():02x}{color.green():02x}{color.blue():02x};"
+            )
+        else:
+            style = f"background-color: {hex_color};"
         self._top_edit.setStyleSheet(style)
         self._bottom_edit.setStyleSheet(style)
         dark = luminance(hex_color) < 128
@@ -824,6 +873,32 @@ class SessionWindow(QWidget):
         # The personal text colour (Options -> Font...) wins over the
         # theme default for uncolored text.
         self._default_fg = self._user_fg or auto_fg
+        self.update()  # repaint the backdrop (image or solid color)
+
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        """Paint the page backdrop: the solid color, plus the image.
+
+        The image is scaled per the fit mode (``fill`` covers and crops,
+        ``fit`` letterboxes, ``stretch`` ignores proportions); the
+        translucent edits above composite over it.
+        """
+        super().paintEvent(event)
+        painter = QPainter(self)
+        try:
+            painter.fillRect(self.rect(), QColor(self._page_background))
+            pixmap = self._bg_pixmap
+            if pixmap is not None and not pixmap.isNull():
+                x, y, w, h = fit_rect(
+                    pixmap.width(),
+                    pixmap.height(),
+                    self.width(),
+                    self.height(),
+                    self._bg_fit,
+                )
+                painter.setRenderHint(QPainter.SmoothPixmapTransform)
+                painter.drawPixmap(QRect(x, y, w, h), pixmap)
+        finally:
+            painter.end()
 
     # -- hotkeys / keywords / idle -------------------------------------------
 
