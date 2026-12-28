@@ -241,6 +241,34 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh_TW": "意外斷線後自動重連", "ja": "予期しない切断後に自動再接続",
         "ko": "예기치 않은 끊김 후 자동 재연결",
     },
+    "Background Image...": {
+        "zh_TW": "背景圖片...", "ja": "背景画像...", "ko": "배경 이미지...",
+    },
+    "Background Image": {
+        "zh_TW": "背景圖片", "ja": "背景画像", "ko": "배경 이미지",
+    },
+    "Image file:": {
+        "zh_TW": "圖片檔案:", "ja": "画像ファイル:", "ko": "이미지 파일:",
+    },
+    "Browse...": {
+        "zh_TW": "瀏覽...", "ja": "参照...", "ko": "찾아보기...",
+    },
+    "Fit mode:": {
+        "zh_TW": "縮放模式:", "ja": "表示モード:", "ko": "축소 모드:",
+    },
+    "Fill (cover, crop)": {
+        "zh_TW": "填滿(裁剪)", "ja": "埋め(切り抜き)", "ko": "채움(잘라내기)",
+    },
+    "Fit (whole image)": {
+        "zh_TW": "完整顯示", "ja": "全体表示", "ko": "전체 표시",
+    },
+    "Stretch": {"zh_TW": "拉伸", "ja": "引き伸ばし", "ko": "늘이기"},
+    "Terminal transparency:": {
+        "zh_TW": "終端透明度:", "ja": "ターミナル透明度:", "ko": "터미널 투명도:",
+    },
+    "Select background image": {
+        "zh_TW": "選擇背景圖片", "ja": "背景画像を選択", "ko": "배경 이미지 선택",
+    },
 }
 
 _current = "en"

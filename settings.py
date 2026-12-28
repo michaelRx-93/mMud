@@ -23,6 +23,9 @@ DEFAULTS: dict[str, Any] = {
     "session_log": False,  # log every session to <config>/logs/ on connect
     "log_timestamps": True,  # prefix each logged line with its local time
     "log_raw": False,  # False: log ANSI-stripped text (matches the screen)
+    "background_image": "",  # v0.3.0: wallpaper behind the session pane
+    "background_fit": "fill",  # fill (cover+crop) / fit / stretch
+    "terminal_transparency": 95,  # 0-95%, clamped to a readable range
 }
 
 _cache: Optional[dict[str, Any]] = None

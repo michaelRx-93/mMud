@@ -205,6 +205,10 @@ def _do_var(args: str, variables: VariableStore) -> InterpretResult:
         return InterpretResult(consumed=True)
     name = parts[0]
     value = parts[1] if len(parts) > 1 else ""
+    # zMUD wraps values in braces too: "#VAR hero {SANITY}" stores SANITY,
+    # not "{SANITY}" (same rule as #ALIAS/#PATH/#ALARM bodies).
+    if len(value) >= 2 and value.startswith("{") and value.endswith("}"):
+        value = value[1:-1]
     variables.set(name, value)
     return InterpretResult(consumed=True)
 

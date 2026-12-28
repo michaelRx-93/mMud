@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 import i18n
 import meta
 from appearance import FontDialog
+from background import BackgroundDialog
 from i18n import tr
 from main_window import SessionWindow
 from quick_dialogs import HotkeyDialog, KeywordDialog
@@ -90,6 +91,9 @@ class MudFrame(QMainWindow):
         options_menu.addAction(tr("Gauges..."), self._delegate_gauges)
         options_menu.addAction(tr("Speedwalk..."), self._delegate_speedwalk)
         options_menu.addAction(tr("Macros..."), self._delegate_macros)
+        options_menu.addAction(
+            tr("Background Image..."), self._delegate_background_image
+        )
         options_menu.addAction(tr("Font..."), self._delegate_font)
         options_menu.addSeparator()
         paste_action = options_menu.addAction(
@@ -272,6 +276,12 @@ class MudFrame(QMainWindow):
 
     def _delegate_macros(self) -> None:
         dialog = MacroDialog(self)
+        if dialog.exec():
+            dialog.save()
+            self._reload_config()
+
+    def _delegate_background_image(self) -> None:
+        dialog = BackgroundDialog(self)
         if dialog.exec():
             dialog.save()
             self._reload_config()
