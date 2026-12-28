@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from variables import VariableStore
 
@@ -25,6 +26,7 @@ class InterpretResult:
 
     consumed: bool = False  # True: a local command, do not send it
     echo: str = ""  # text "#ECHO" wants printed to the output page
+    command: str = ""  # which "#command" ran ("" when not consumed)
 
 
 class AliasStore:
@@ -83,12 +85,16 @@ def interpret_command(
     line: str,
     variables: VariableStore,
     aliases: AliasStore,
+    speedwalks: Any = None,
 ) -> InterpretResult:
     """Parse *line* as a zMUD ``#command`` and run it against the stores.
 
     ``consumed`` is True when the line was a local command that must not be
     sent to the MUD.  Anything that is not a known command - including an
     unknown ``#`` line and a bare ``#`` - is left for the normal send path.
+    ``speedwalks`` is an optional speedwalk store (a
+    :class:`~speedwalk.SpeedwalkStore`) that ``#PATH`` records into; it is
+    typed loosely so this module stays free of Qt and store imports.
     """
     text = line.strip()
     if not text.startswith("#"):
@@ -99,6 +105,19 @@ def interpret_command(
     command = match.group(1).upper()
     args = match.group(2).strip()
 
+    result = _dispatch(command, args, variables, aliases, speedwalks)
+    if result.consumed:
+        result.command = command
+    return result
+
+
+def _dispatch(
+    command: str,
+    args: str,
+    variables: VariableStore,
+    aliases: AliasStore,
+    speedwalks: Any,
+) -> InterpretResult:
     if command == "VAR":
         return _do_var(args, variables)
     if command == "UNVAR":
@@ -117,9 +136,32 @@ def interpret_command(
         return _do_arith("div", args, variables)
     if command == "ECHO":
         return InterpretResult(consumed=True, echo=args)
+    if command == "PATH":
+        return _do_path(args, speedwalks)
     # Unknown "#command": leave it for the normal send path (no behaviour
     # change for text that is not a known command).
     return InterpretResult(consumed=False)
+
+
+def _do_path(args: str, speedwalks: Any) -> InterpretResult:
+    """Record a named speedwalk path: ``#PATH temple {n e s}``.
+
+    The body may be brace-wrapped (zMUD style) or bare; either way it is
+    stored verbatim for :func:`~speedwalk.parse_speedwalk` to expand later.
+    Without a store there is nothing to record, but the line is still
+    consumed so it is never sent to the MUD.
+    """
+    if speedwalks is None:
+        return InterpretResult(consumed=True)
+    parts = args.split(None, 1)
+    if not parts:
+        return InterpretResult(consumed=True)
+    name = parts[0]
+    body = parts[1] if len(parts) > 1 else ""
+    if len(body) >= 2 and body.startswith("{") and body.endswith("}"):
+        body = body[1:-1]
+    speedwalks.add(name, body.strip())
+    return InterpretResult(consumed=True)
 
 
 def _do_var(args: str, variables: VariableStore) -> InterpretResult:

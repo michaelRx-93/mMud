@@ -28,6 +28,8 @@ from i18n import tr
 from main_window import SessionWindow
 from quick_dialogs import HotkeyDialog, KeywordDialog
 from settings import get_setting, set_setting
+from gauges import GaugeDialog
+from speedwalk import SpeedwalkDialog
 from timers import TimerDialog
 from triggers import OnInputDialog, TriggerDialog
 
@@ -84,6 +86,8 @@ class MudFrame(QMainWindow):
         options_menu.addAction(tr("Triggers..."), self._delegate_triggers)
         options_menu.addAction(tr("ON Input..."), self._delegate_on_input)
         options_menu.addAction(tr("Timers..."), self._delegate_timers)
+        options_menu.addAction(tr("Gauges..."), self._delegate_gauges)
+        options_menu.addAction(tr("Speedwalk..."), self._delegate_speedwalk)
         options_menu.addAction(tr("Font..."), self._delegate_font)
         options_menu.addSeparator()
         paste_action = options_menu.addAction(
@@ -236,6 +240,18 @@ class MudFrame(QMainWindow):
 
     def _delegate_timers(self) -> None:
         dialog = TimerDialog(self)
+        if dialog.exec():
+            dialog.save()
+            self._reload_config()
+
+    def _delegate_gauges(self) -> None:
+        dialog = GaugeDialog(self)
+        if dialog.exec():
+            dialog.save()
+            self._reload_config()
+
+    def _delegate_speedwalk(self) -> None:
+        dialog = SpeedwalkDialog(self)
         if dialog.exec():
             dialog.save()
             self._reload_config()
