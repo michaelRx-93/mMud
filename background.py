@@ -43,7 +43,9 @@ FIT_MODES = ("fill", "fit", "stretch")
 #: nearly see-through.  100 is deliberately unreachable - text must stay
 #: readable ("clamped to a readable range").
 MAX_TRANSPARENCY = 95
-DEFAULT_TRANSPARENCY = 95
+#: Readable starting point: the page stays mostly solid (the image is a
+#: faint backdrop); slide up toward 95 to let more of the image through.
+DEFAULT_TRANSPARENCY = 10
 
 
 def clamp_transparency(value) -> int:

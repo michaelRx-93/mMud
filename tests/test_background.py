@@ -68,6 +68,7 @@ def test_clamp_transparency():
 
 def test_alpha_for_transparency():
     assert alpha_for_transparency(0) == 255  # solid
+    assert alpha_for_transparency(10) == 230  # readable default
     assert alpha_for_transparency(95) == 13  # ~5%: nearly see-through
     assert alpha_for_transparency(100) == 13  # clamped before converting
 
@@ -108,7 +109,7 @@ def test_settings_defaults(isolated_settings):
     path, fit, transparency = load_background_settings()
     assert path == ""  # no image: the solid page color stays
     assert fit == "fill"
-    assert transparency == 95
+    assert transparency == 10  # readable default: mostly-solid page
 
 
 def test_settings_bad_values_are_normalized(isolated_settings):

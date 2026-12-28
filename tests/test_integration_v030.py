@@ -156,6 +156,11 @@ def test_full_stack_end_to_end(session, tmp_path):
     settings_module.set_setting("background_image", img_path)
     session._apply_background(session._page_background)
     style = session._bottom_edit.styleSheet()
+    # The default (10%) keeps the page mostly solid: alpha 230.
+    assert style.startswith("background-color: #e6")
+    settings_module.set_setting("terminal_transparency", 95)
+    session._apply_background(session._page_background)
+    style = session._bottom_edit.styleSheet()
     assert style.startswith("background-color: #0d")  # alpha 13 at 95%
     settings_module.set_setting("terminal_transparency", 0)
     session._apply_background(session._page_background)
