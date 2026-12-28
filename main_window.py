@@ -71,8 +71,10 @@ from profiles import (
 from quick_dialogs import HotkeyDialog
 from ssh_client import SSHClient
 from telnet_client import TelnetClient
+from scripting import AliasStore, interpret_command
 from timers import TimerBar, TimerSpec
 from triggers import load_triggers, trigger_matches
+from variables import VariableStore, substitute_variables
 
 #: Light text used on dark pages when the server sent no colour.
 _LIGHT_TEXT = "#e8e8e8"
@@ -411,6 +413,10 @@ class SessionWindow(QWidget):
         self._keywords = load_keywords()
         self._hotkeys = load_hotkeys()
         self._triggers = load_triggers()
+        # zMUD scripting core (session-scoped, in-memory): "#VAR" variables
+        # and "#ALIAS" definitions live as long as this pane.
+        self._variables = VariableStore()
+        self._aliases = AliasStore()
         self._user_fg: Optional[str] = None
         #: (monotonic time, line) of commands this pane just sent; used to
         #: break trigger echo loops (a command containing its own pattern).
@@ -743,7 +749,7 @@ class SessionWindow(QWidget):
         self._reset_idle()
         for line in command.splitlines():
             if line.strip():
-                self._send_line(line)
+                self._send_line(self._expand_text(line))
 
     def _on_hotkey_config(self) -> None:
         dialog = HotkeyDialog(self)
@@ -755,7 +761,7 @@ class SessionWindow(QWidget):
         """Auto-send the configured response when a keyword is caught."""
         for keyword, response in self._keywords:
             if keyword and keyword in text and response:
-                self._send_line(response)
+                self._send_line(self._expand_text(response))
 
     def _fire_triggers(self, text: str) -> None:
         """Send configured commands when server text matches (zMUD-style).
@@ -781,13 +787,14 @@ class SessionWindow(QWidget):
                     and trigger_matches(trigger.pattern, line)
                 ):
                     for part in split_commands(trigger.command):
-                        if self._send_line(part):
-                            self._sent_guard.append((now, part))
+                        sent = self._expand_text(part)
+                        if self._send_line(sent):
+                            self._sent_guard.append((now, sent))
 
     def _fire_timer(self, spec: TimerSpec) -> None:
         """A repeat timer reached zero: send its commands, it restarts."""
         for part in split_commands(spec.command):
-            self._send_line(part)
+            self._send_line(self._expand_text(part))
         self._reset_idle()
         self._set_status(tr("Timer {name} fired.", name=spec.name))
 
@@ -822,6 +829,28 @@ class SessionWindow(QWidget):
 
     # -- command input / history --------------------------------------------
 
+    def _expand_text(self, text: str) -> str:
+        """Apply zMUD alias expansion and ``@name`` variable substitution.
+
+        Used by every automation sender (hotkeys, keywords, triggers,
+        timers) so configured commands can reference variables and other
+        aliases, exactly like zMUD.
+        """
+        text = self._aliases.expand(text)
+        return substitute_variables(text, self._variables)
+
+    def _interpret_local(self, line: str) -> bool:
+        """Run a zMUD ``#command`` locally; True when it was consumed.
+
+        ``#ECHO`` prints its text to the output page; the other ``#command``s
+        (variables, aliases, arithmetic) mutate the session stores.  A line
+        that is not a known command is left for the normal send path.
+        """
+        result = interpret_command(line, self._variables, self._aliases)
+        if result.echo:
+            self._append_plain(result.echo + "\n")
+        return result.consumed
+
     def _submit_command(self) -> None:
         command = self._input.text()
         if self._client is None or not self._client.is_connected:
@@ -838,16 +867,25 @@ class SessionWindow(QWidget):
         if not command.strip():
             self._send_line("")  # bare line, like a terminal
             return
-        # Like zMUD, ";" separates commands: "l;buy re;put re back"
-        # sends three lines in order.  Escape sequences stay atomic and
-        # the "^[" notation becomes a real ESC, so a colour code's own
-        # ";" never chops the command in half.
-        for part in split_commands(command):
-            self._send_line(part)
+        # zMUD automation: aliases expand first (an alias may expand to
+        # several "; "-separated commands), a "#command" runs locally and is
+        # never sent, and "@name" variables are substituted into what remains.
+        # ";" still splits the result into ordered lines, and escape sequences
+        # stay atomic (a colour code's own ";" never chops a command in half).
+        had_plain_command = False
+        for part in split_commands(self._aliases.expand(command)):
+            if self._interpret_local(part):
+                continue
+            had_plain_command = True
+            self._send_line(substitute_variables(part, self._variables))
         self._history.add(command)
-        # Keep the command visible and selected so pressing Enter again
-        # simply repeats it.
-        self._input.selectAll()
+        if had_plain_command:
+            # Keep the command visible and selected so pressing Enter again
+            # simply repeats it.
+            self._input.selectAll()
+        else:
+            # The line was consumed by "#command"s; there is nothing to repeat.
+            self._input.clear()
 
     def _send_line(self, line: str) -> bool:
         """Queue *line* on the network thread; False when not connected.
