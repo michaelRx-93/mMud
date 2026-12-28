@@ -25,7 +25,7 @@ DEFAULTS: dict[str, Any] = {
     "log_raw": False,  # False: log ANSI-stripped text (matches the screen)
     "background_image": "",  # v0.3.0: wallpaper behind the session pane
     "background_fit": "fill",  # fill (cover+crop) / fit / stretch
-    "terminal_transparency": 95,  # 0-95%, clamped to a readable range
+    "terminal_transparency": 10,  # 0-95%, clamped to a readable range
 }
 
 _cache: Optional[dict[str, Any]] = None
