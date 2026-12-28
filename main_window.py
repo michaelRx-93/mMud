@@ -73,7 +73,15 @@ from ssh_client import SSHClient
 from telnet_client import TelnetClient
 from scripting import AliasStore, interpret_command
 from timers import TimerBar, TimerSpec
-from triggers import load_triggers, trigger_matches
+from triggers import (
+    TriggerSpec,
+    load_on_inputs,
+    load_triggers,
+    match_on_input,
+    match_trigger,
+    substitute_captures,
+    trigger_matches,
+)
 from variables import VariableStore, substitute_variables
 
 #: Light text used on dark pages when the server sent no colour.
@@ -413,6 +421,10 @@ class SessionWindow(QWidget):
         self._keywords = load_keywords()
         self._hotkeys = load_hotkeys()
         self._triggers = load_triggers()
+        self._on_inputs = load_on_inputs()
+        # Current state index of each multi-state trigger (by list position,
+        # reset on reload); session-scoped, like the variables below.
+        self._multistate_state: dict[int, int] = {}
         # zMUD scripting core (session-scoped, in-memory): "#VAR" variables
         # and "#ALIAS" definitions live as long as this pane.
         self._variables = VariableStore()
@@ -769,7 +781,9 @@ class SessionWindow(QWidget):
         Matching is per visible line (ANSI escapes stripped), like zMUD
         triggers.  Lines identical to a command this pane just sent are
         skipped for two seconds, so a command that contains its own
-        trigger pattern cannot echo-loop.
+        trigger pattern cannot echo-loop.  Trigger kinds: "auto" and
+        "regex" match the line directly; "multistate" steps a per-session
+        state machine (see :meth:`_fire_multistate`).
         """
         plain = strip_ansi(text)
         if not plain.strip():
@@ -779,17 +793,57 @@ class SessionWindow(QWidget):
             self._sent_guard.popleft()
         guard = {line for _, line in self._sent_guard}
         for line in plain.splitlines():
-            for trigger in self._triggers:
-                if (
-                    trigger.enabled
-                    and trigger.pattern
-                    and line not in guard
-                    and trigger_matches(trigger.pattern, line)
-                ):
-                    for part in split_commands(trigger.command):
-                        sent = self._expand_text(part)
-                        if self._send_line(sent):
-                            self._sent_guard.append((now, sent))
+            for index, trigger in enumerate(self._triggers):
+                if not trigger.enabled or line in guard:
+                    continue
+                if trigger.kind == "multistate":
+                    self._fire_multistate(trigger, index, line, now)
+                else:
+                    self._fire_trigger_command(trigger, line, now)
+
+    def _fire_trigger_command(
+        self, trigger: TriggerSpec, line: str, now: float
+    ) -> None:
+        """Match one auto/regex trigger and send its commands.
+
+        For a "regex" trigger the capture groups are substituted into the
+        command first (``%1``-``%9``), exactly like zMUD.
+        """
+        hit = match_trigger(trigger, line)
+        if not hit.matched:
+            return
+        command = trigger.command
+        if trigger.kind == "regex":
+            command = substitute_captures(command, hit.captures)
+        for part in split_commands(command):
+            sent = self._expand_text(part)
+            if self._send_line(sent):
+                self._sent_guard.append((now, sent))
+
+    def _fire_multistate(
+        self, trigger: TriggerSpec, index: int, line: str, now: float
+    ) -> None:
+        """Step a multi-state trigger's state machine on *line*.
+
+        The current state's pattern is matched with the usual wildcard /
+        substring rules; on a match its commands are sent and the state
+        advances (wrapping around at the end).  The state lives in this
+        pane only and is reset by :meth:`reload_config`.
+        """
+        states = trigger.states
+        if not states:
+            return
+        current = self._multistate_state.get(index, 0)
+        if current >= len(states):
+            current = 0
+        state = states[current]
+        if not state.pattern or not trigger_matches(state.pattern, line):
+            return
+        for part in split_commands(state.command):
+            sent = self._expand_text(part)
+            if self._send_line(sent):
+                self._sent_guard.append((now, sent))
+        self._multistate_state[index] = (current + 1) % len(states)
 
     def _fire_timer(self, spec: TimerSpec) -> None:
         """A repeat timer reached zero: send its commands, it restarts."""
@@ -803,6 +857,10 @@ class SessionWindow(QWidget):
         self._keywords = load_keywords()
         self._hotkeys = load_hotkeys()
         self._triggers = load_triggers()
+        self._on_inputs = load_on_inputs()
+        # Multi-state positions refer to the trigger list, which may have
+        # just changed; start the state machines fresh.
+        self._multistate_state = {}
         for button, entry in zip(self._hotkey_buttons, self._hotkeys):
             button.setText(entry["name"])
         self._timer_bar.reload()
@@ -877,6 +935,13 @@ class SessionWindow(QWidget):
             if self._interpret_local(part):
                 continue
             had_plain_command = True
+            # zMUD ON INPUT: a configured rule may rewrite or cancel the
+            # line before it reaches the server.
+            on_input = match_on_input(self._on_inputs, part)
+            if on_input is not None:
+                if not on_input.command.strip():
+                    continue  # cancelled: nothing is sent
+                part = on_input.command
             self._send_line(substitute_variables(part, self._variables))
         self._history.add(command)
         if had_plain_command:

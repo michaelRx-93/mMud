@@ -185,6 +185,25 @@ class Segment:
 # ---------------------------------------------------------------------------
 
 
+#: A corrupted ESC: the replacement character U+FFFD sitting immediately
+#: before a CSI bracket.  Some MUDs (saint.spike.tw among them) emit colour
+#: codes whose ESC (0x1b) byte is mangled in transit; a lossy decode surfaces
+#: the bad byte as U+FFFD right before the bracket (``<U+FFFD>[31m``).  The
+#: lookahead keeps the "[", so only the U+FFFD is rewritten.
+_CORRUPTED_ESC_RE = re.compile("\ufffd(?=\\[)")
+
+
+def repair_corrupted_escapes(text: str) -> str:
+    """Restore ESC bytes that a lossy decode turned into U+FFFD.
+
+    When a U+FFFD sits immediately before a ``[`` it is treated as the ESC it
+    was meant to be, so a colour sequence is recognised and rendered instead
+    of leaking the replacement character into the output.  A U+FFFD anywhere
+    else (not before a bracket) is left untouched.
+    """
+    return _CORRUPTED_ESC_RE.sub("\x1b", text)
+
+
 def strip_ansi(text: str) -> str:
     """Remove escape sequences and normalise line endings.
 
@@ -193,6 +212,7 @@ def strip_ansi(text: str) -> str:
     :meth:`AnsiParser._text_segments` (CRLF collapses, stray CR is a
     carriage return and is dropped).
     """
+    text = repair_corrupted_escapes(text)
     text = _SEQUENCE_RE.sub("", text)
     text = _CR_LF_RE.sub("\n", text)
     return text.replace("\r", "")
@@ -337,7 +357,7 @@ class AnsiParser:
         """Consume one chunk of server text and return styled segments."""
         if not data and not self._buffer:
             return []
-        text = self._buffer + data
+        text = repair_corrupted_escapes(self._buffer + data)
         self._buffer = ""
         segments: list[Segment] = []
         pos = 0

@@ -29,7 +29,7 @@ from main_window import SessionWindow
 from quick_dialogs import HotkeyDialog, KeywordDialog
 from settings import get_setting, set_setting
 from timers import TimerDialog
-from triggers import TriggerDialog
+from triggers import OnInputDialog, TriggerDialog
 
 
 class MudFrame(QMainWindow):
@@ -82,6 +82,7 @@ class MudFrame(QMainWindow):
             tr("Keyword Responses..."), self._delegate_keywords
         )
         options_menu.addAction(tr("Triggers..."), self._delegate_triggers)
+        options_menu.addAction(tr("ON Input..."), self._delegate_on_input)
         options_menu.addAction(tr("Timers..."), self._delegate_timers)
         options_menu.addAction(tr("Font..."), self._delegate_font)
         options_menu.addSeparator()
@@ -223,6 +224,12 @@ class MudFrame(QMainWindow):
 
     def _delegate_triggers(self) -> None:
         dialog = TriggerDialog(self)
+        if dialog.exec():
+            dialog.save()
+            self._reload_config()
+
+    def _delegate_on_input(self) -> None:
+        dialog = OnInputDialog(self)
         if dialog.exec():
             dialog.save()
             self._reload_config()
