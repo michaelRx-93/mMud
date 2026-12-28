@@ -107,6 +107,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # -- triggers / timers / font / right-click paste ------------------------
     "Triggers...": {"zh_TW": "觸發器...", "ja": "トリガー...", "ko": "트리거..."},
     "Triggers": {"zh_TW": "觸發器", "ja": "トリガー", "ko": "트리거"},
+    "ON Input...": {
+        "zh_TW": "輸入觸發器...", "ja": "入力トリガー...", "ko": "입력 트리거...",
+    },
+    "ON Input": {"zh_TW": "輸入觸發器", "ja": "入力トリガー", "ko": "입력 트리거"},
+    "Kind": {"zh_TW": "類型", "ja": "種類", "ko": "종류"},
+    "Edit States...": {
+        "zh_TW": "編輯狀態...", "ja": "状態を編集...", "ko": "상태 편집...",
+    },
+    "Trigger States": {
+        "zh_TW": "觸發器狀態", "ja": "トリガー状態", "ko": "트리거 상태",
+    },
     "Timers...": {"zh_TW": "計時器...", "ja": "タイマー...", "ko": "타이머..."},
     "Timers": {"zh_TW": "計時器", "ja": "タイマー", "ko": "타이머"},
     "Font...": {"zh_TW": "字型...", "ja": "フォント...", "ko": "글꼴..."},
