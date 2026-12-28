@@ -19,6 +19,7 @@ from profiles import config_dir, write_private_json
 DEFAULTS: dict[str, Any] = {
     "language": "en",
     "right_click_paste": False,
+    "speedwalk_ms": 250,
 }
 
 _cache: Optional[dict[str, Any]] = None

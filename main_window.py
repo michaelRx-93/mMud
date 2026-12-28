@@ -55,6 +55,7 @@ from ansi_parser import (
 )
 from appearance import FontDialog, build_font, load_appearance
 from color_map_dialog import ColorMapDialog
+from gauges import GaugeRow, load_gauges
 from history_buffer import HistoryBuffer
 import i18n
 from i18n import tr
@@ -72,6 +73,7 @@ from quick_dialogs import HotkeyDialog
 from ssh_client import SSHClient
 from telnet_client import TelnetClient
 from scripting import AliasStore, interpret_command
+from speedwalk import SpeedwalkStore, parse_speedwalk, speedwalk_delay_ms
 from timers import TimerBar, TimerSpec
 from triggers import (
     TriggerSpec,
@@ -429,6 +431,12 @@ class SessionWindow(QWidget):
         # and "#ALIAS" definitions live as long as this pane.
         self._variables = VariableStore()
         self._aliases = AliasStore()
+        # zMUD speedwalking + gauges (M3): recorded paths and the live
+        # gauge specs.  The speedwalk queue/timer are built with the UI.
+        self._speedwalks = SpeedwalkStore()
+        self._speedwalks.load()
+        self._gauges = load_gauges()
+        self._speedwalk_queue: list[str] = []
         self._user_fg: Optional[str] = None
         #: (monotonic time, line) of commands this pane just sent; used to
         #: break trigger echo loops (a command containing its own pattern).
@@ -501,6 +509,12 @@ class SessionWindow(QWidget):
         self._timer_bar.fire_handler = self._fire_timer
         layout.addWidget(self._timer_bar)
 
+        # zMUD gauges (HP/mana/status bars) between the timers and the
+        # input; hidden while no gauges are configured.
+        self._gauge_row = GaugeRow(self)
+        self._gauge_row.reload(self._gauges)
+        layout.addWidget(self._gauge_row)
+
         self._input = CommandInput(self)
         self._input.setObjectName("commandInput")
         self._input.setPlaceholderText(tr("Type a command and press Enter"))
@@ -549,6 +563,11 @@ class SessionWindow(QWidget):
         self._idle_timer = QTimer(self)
         self._idle_timer.setInterval(int(IDLE_PREVENTION_SECONDS * 1000))
         self._idle_timer.timeout.connect(self._idle_keepalive)
+
+        # Speedwalk playback: sends one queued direction per tick at the
+        # configured speed (see _start_speedwalk / _speedwalk_tick).
+        self._speedwalk_timer = QTimer(self)
+        self._speedwalk_timer.timeout.connect(self._speedwalk_tick)
 
         i18n.on_language_change(self._refresh_chrome)
         self.apply_appearance()
@@ -660,6 +679,7 @@ class SessionWindow(QWidget):
         self._handle_login(text)
         self._fire_keywords(text)
         self._fire_triggers(text)
+        self._gauge_row.update_from(text)
 
     def _append_segment(self, segment: Segment) -> None:
         cursor = self._output.textCursor()
@@ -861,6 +881,9 @@ class SessionWindow(QWidget):
         # Multi-state positions refer to the trigger list, which may have
         # just changed; start the state machines fresh.
         self._multistate_state = {}
+        self._speedwalks.load()
+        self._gauges = load_gauges()
+        self._gauge_row.reload(self._gauges)
         for button, entry in zip(self._hotkey_buttons, self._hotkeys):
             button.setText(entry["name"])
         self._timer_bar.reload()
@@ -885,6 +908,45 @@ class SessionWindow(QWidget):
         if self._send_line(""):
             self._idle_timer.start()
 
+    # -- speedwalk -----------------------------------------------------------
+
+    def _try_speedwalk(self, command: str) -> bool:
+        """Interpret a leading-"." line as a speedwalk; True if handled.
+
+        The body is either a recorded path name (played back as recorded)
+        or a speedwalk string ("2n e 3s").  When neither resolves to a
+        direction the line is left for normal processing, so a stray "."
+        never swallows a command.
+        """
+        body = command.strip()[1:].strip()
+        if not body:
+            return False
+        if self._speedwalks.has(body):
+            directions = parse_speedwalk(self._speedwalks.get(body))
+        else:
+            directions = parse_speedwalk(body)
+        if not directions:
+            return False  # not a speedwalk: send it as ordinary text
+        self._start_speedwalk(directions)
+        return True
+
+    def _start_speedwalk(self, directions: list[str]) -> None:
+        """Queue *directions* and play them back at the configured speed."""
+        self._speedwalk_queue = list(directions)
+        self._speedwalk_timer.setInterval(speedwalk_delay_ms())
+        self._speedwalk_timer.start()
+        self._speedwalk_tick()  # send the first direction immediately
+
+    def _speedwalk_tick(self) -> None:
+        """Send the next queued direction; stop when the queue drains."""
+        if not self._speedwalk_queue:
+            self._speedwalk_timer.stop()
+            return
+        direction = self._speedwalk_queue.pop(0)
+        self._send_line(direction)
+        if not self._speedwalk_queue:
+            self._speedwalk_timer.stop()
+
     # -- command input / history --------------------------------------------
 
     def _expand_text(self, text: str) -> str:
@@ -904,9 +966,13 @@ class SessionWindow(QWidget):
         (variables, aliases, arithmetic) mutate the session stores.  A line
         that is not a known command is left for the normal send path.
         """
-        result = interpret_command(line, self._variables, self._aliases)
+        result = interpret_command(
+            line, self._variables, self._aliases, self._speedwalks
+        )
         if result.echo:
             self._append_plain(result.echo + "\n")
+        if result.command == "PATH":
+            self._speedwalks.save()  # #PATH recordings persist to paths.json
         return result.consumed
 
     def _submit_command(self) -> None:
@@ -925,6 +991,15 @@ class SessionWindow(QWidget):
         if not command.strip():
             self._send_line("")  # bare line, like a terminal
             return
+        # zMUD speedwalk: a leading "." plays a recorded path or walks the
+        # directions that follow it, at the configured speed.  When the
+        # line does not resolve to directions it falls through to normal
+        # processing (sent as ordinary text).
+        if command.strip().startswith("."):
+            if self._try_speedwalk(command):
+                self._history.add(command)
+                self._input.clear()
+                return
         # zMUD automation: aliases expand first (an alias may expand to
         # several "; "-separated commands), a "#command" runs locally and is
         # never sent, and "@name" variables are substituted into what remains.
@@ -1155,6 +1230,8 @@ class SessionWindow(QWidget):
 
     def _teardown_client(self) -> None:
         self._idle_timer.stop()
+        self._speedwalk_timer.stop()
+        self._speedwalk_queue = []
         client, self._client = self._client, None
         if client is None:
             return
