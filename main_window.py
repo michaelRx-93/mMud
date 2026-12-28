@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import os
 import re
 import threading
 import time
@@ -24,7 +25,15 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QKeyEvent, QTextCharFormat, QTextCursor
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QKeyEvent,
+    QKeySequence,
+    QShortcut,
+    QTextCharFormat,
+    QTextCursor,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QColorDialog,
@@ -55,12 +64,14 @@ from ansi_parser import (
 )
 from appearance import FontDialog, build_font, load_appearance
 from color_map_dialog import ColorMapDialog
+from completion import Completer, WORD_BANK_LIMIT, words_from_text
 from gauges import GaugeRow, load_gauges
 from history_buffer import HistoryBuffer
 import i18n
 from i18n import tr
 import settings as user_settings
 from login_watcher import LoginWatcher
+from macros import MacroSpec, is_valid_keys, load_macros
 from profile_dialog import ProfileDialog
 from profiles import (
     Profile,
@@ -70,11 +81,12 @@ from profiles import (
     save_profiles,
 )
 from quick_dialogs import HotkeyDialog
+from session_log import SessionLogger
 from ssh_client import SSHClient
 from telnet_client import TelnetClient
 from scripting import AliasStore, interpret_command
 from speedwalk import SpeedwalkStore, parse_speedwalk, speedwalk_delay_ms
-from timers import TimerBar, TimerSpec
+from timers import AlarmScheduler, TimerBar, TimerSpec
 from triggers import (
     TriggerSpec,
     load_on_inputs,
@@ -91,6 +103,16 @@ _LIGHT_TEXT = "#e8e8e8"
 
 #: Seconds of input silence before the keep-alive blank line is sent.
 IDLE_PREVENTION_SECONDS = 30.0
+
+#: Backoff ladder (seconds) for auto-reconnect after an unexpected drop;
+#: the last value repeats for as long as the server stays down.
+RECONNECT_BACKOFF_SECONDS = (2, 5, 10, 30, 60)
+
+
+def reconnect_delay_seconds(attempt: int) -> int:
+    """Delay before retry *attempt* (0-based), capped at the ladder top."""
+    ladder = RECONNECT_BACKOFF_SECONDS
+    return ladder[min(max(attempt, 0), len(ladder) - 1)]
 
 
 def default_username() -> str:
@@ -237,6 +259,7 @@ class ConnectionSpec:
     character: str = ""  # MUD login name, validated inside the tunnel
     character_password: str = ""
     auto_login: bool = False
+    auto_reconnect: bool = False  # retry with backoff after a dropped link
     background: str = "#000000"
 
 
@@ -343,6 +366,8 @@ class CommandInput(QLineEdit):
         self.on_history_up: Optional[Callable[[], None]] = None
         self.on_history_down: Optional[Callable[[], None]] = None
         self.on_key: Optional[Callable[[], None]] = None
+        #: Tab / Shift+Tab completion (the argument says Shift was pressed).
+        self.on_complete: Optional[Callable[[bool], None]] = None
 
     def contextMenuEvent(self, event) -> None:  # type: ignore[override]
         """Right-click: paste the clipboard directly when enabled."""
@@ -357,6 +382,11 @@ class CommandInput(QLineEdit):
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if self.on_key is not None:
             self.on_key()
+        if event.key() in (Qt.Key_Tab, Qt.Key_Backtab):
+            if self.on_complete is not None:
+                # Completion replaces focus travel: Tab never leaves the box.
+                self.on_complete(bool(event.modifiers() & Qt.ShiftModifier))
+                return
         if event.key() == Qt.Key_Up and self.on_history_up is not None:
             self.on_history_up()
             return
@@ -397,6 +427,8 @@ class SessionWindow(QWidget):
     status_changed = Signal(str)
     network_status = Signal(str)
     session_title = Signal(str)
+    #: Emitted when the server drops the link on its own (auto-reconnect).
+    connection_lost = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -437,6 +469,17 @@ class SessionWindow(QWidget):
         self._speedwalks.load()
         self._gauges = load_gauges()
         self._speedwalk_queue: list[str] = []
+        # M4 session polish: per-session text log, one-shot #ALARM alarms,
+        # key-bound macros, tab completion and auto-reconnect state.
+        self._logger = SessionLogger()
+        self._alarms = AlarmScheduler(self)
+        self._alarms.fire_handler = self._fire_alarm
+        self._macros = load_macros()
+        self._macro_shortcuts: list[QShortcut] = []
+        self._completer = Completer()
+        self._recent_words: deque[str] = deque(maxlen=WORD_BANK_LIMIT)
+        self._reconnect_attempts = 0
+        self._user_disconnected = False
         self._user_fg: Optional[str] = None
         #: (monotonic time, line) of commands this pane just sent; used to
         #: break trigger echo loops (a command containing its own pattern).
@@ -450,8 +493,10 @@ class SessionWindow(QWidget):
 
         self.text_received.connect(self._on_text)
         self.network_status.connect(self._on_status)
+        self.connection_lost.connect(self._on_connection_lost)
         self._apply_background(self._last_spec.background)
         self._set_status(tr("Disconnected."))
+        self._install_macros()
 
     # -- UI construction ----------------------------------------------------
 
@@ -522,6 +567,7 @@ class SessionWindow(QWidget):
         self._input.on_history_up = self._recall_up
         self._input.on_history_down = self._recall_down
         self._input.on_key = self._reset_idle
+        self._input.on_complete = self._complete_command
         layout.addWidget(self._input)
 
         self._top_edit.verticalScrollBar().valueChanged.connect(self._on_scroll)
@@ -568,6 +614,12 @@ class SessionWindow(QWidget):
         # configured speed (see _start_speedwalk / _speedwalk_tick).
         self._speedwalk_timer = QTimer(self)
         self._speedwalk_timer.timeout.connect(self._speedwalk_tick)
+
+        # Auto-reconnect: one-shot retry after an unexpected drop, with a
+        # growing backoff (see reconnect_delay_seconds / _on_connection_lost).
+        self._reconnect_timer = QTimer(self)
+        self._reconnect_timer.setSingleShot(True)
+        self._reconnect_timer.timeout.connect(self._do_auto_reconnect)
 
         i18n.on_language_change(self._refresh_chrome)
         self.apply_appearance()
@@ -662,6 +714,8 @@ class SessionWindow(QWidget):
         self._set_status(message)
         self._append_plain(message + "\n")
         if message.startswith("Connected"):
+            # A successful (re)connect ends the backoff ladder.
+            self._reconnect_attempts = 0
             self._reset_idle()
 
     def _append_plain(self, text: str) -> None:
@@ -674,6 +728,8 @@ class SessionWindow(QWidget):
 
     def _on_text(self, text: str) -> None:
         """Slot: raw server text from the network thread."""
+        self._logger.write(text)
+        self._recent_words.extend(words_from_text(text))
         for segment in self._parser.feed(text):
             self._append_segment(segment)
         self._handle_login(text)
@@ -884,6 +940,8 @@ class SessionWindow(QWidget):
         self._speedwalks.load()
         self._gauges = load_gauges()
         self._gauge_row.reload(self._gauges)
+        self._macros = load_macros()
+        self._install_macros()
         for button, entry in zip(self._hotkey_buttons, self._hotkeys):
             button.setText(entry["name"])
         self._timer_bar.reload()
@@ -947,6 +1005,112 @@ class SessionWindow(QWidget):
         if not self._speedwalk_queue:
             self._speedwalk_timer.stop()
 
+    # -- session logging / alarms / macros / completion ----------------------
+
+    def _start_session_log(self, path: str = "") -> None:
+        """Begin logging this session, honouring the saved log options."""
+        self._logger.timestamp = bool(
+            user_settings.get_setting("log_timestamps")
+        )
+        self._logger.raw = bool(user_settings.get_setting("log_raw"))
+        target = self._logger.start(path)
+        if target:
+            self._append_plain(tr("Logging to {path}.", path=target) + "\n")
+        else:
+            self._append_plain(tr("Could not start session logging.") + "\n")
+
+    def _handle_log_command(self, args: str) -> None:
+        """Act on ``#LOG``: ``on`` / ``off`` / a file path (empty = on)."""
+        args = args.strip()
+        if args.lower() == "off":
+            self._logger.stop()
+            self._append_plain(tr("Session logging stopped.") + "\n")
+        elif not args or args.lower() == "on":
+            self._start_session_log()
+        else:
+            self._start_session_log(os.path.expanduser(args))
+
+    def _fire_alarm(self, command: str) -> None:
+        """A one-shot ``#ALARM`` reached zero: send its command, once."""
+        for part in split_commands(command):
+            self._send_line(self._expand_text(part))
+        self._reset_idle()
+        self._set_status(tr("Alarm fired."))
+
+    def _install_macros(self) -> None:
+        """(Re)bind the configured macros; stale shortcuts are removed.
+
+        A macro whose key sequence Qt cannot parse - or whose command is
+        empty - is never bound, so a typo can never swallow a keystroke.
+        """
+        for shortcut in self._macro_shortcuts:
+            shortcut.deleteLater()
+        self._macro_shortcuts = []
+        for spec in self._macros:
+            if not is_valid_keys(spec.keys) or not spec.command.strip():
+                continue
+            shortcut = QShortcut(QKeySequence(spec.keys.strip()), self)
+            shortcut.activated.connect(
+                lambda _checked, m=spec: self._fire_macro(m)
+            )
+            self._macro_shortcuts.append(shortcut)
+
+    def _fire_macro(self, spec: MacroSpec) -> None:
+        """A macro's key combination: send its text like a hotkey does."""
+        self._reset_idle()
+        for part in split_commands(spec.command):
+            self._send_line(self._expand_text(part))
+
+    def _complete_command(self, shift: bool) -> None:
+        """Tab completes from history; Shift+Tab from recent server words.
+
+        Only the word before the cursor is replaced, so ``go north`` stays
+        intact while ``no`` completes to ``north``.  With nothing matching
+        the keystroke does nothing (the line is never mangled).
+        """
+        text = self._input.text()
+        pos = self._input.cursorPosition()
+        words = text[:pos].split()
+        if not words:
+            return  # nothing typed yet: there is no prefix to complete
+        prefix = words[-1]
+        if shift:
+            candidates = list(reversed(self._recent_words))  # newest first
+        else:
+            candidates = list(reversed(self._history.entries))
+        completion = self._completer.next(prefix, candidates)
+        if completion is None:
+            return
+        start = pos - len(prefix)
+        self._set_input(text[:start] + completion + text[pos:])
+
+    # -- auto-reconnect --------------------------------------------------------
+
+    def _on_connection_lost(self) -> None:
+        """An unexpected drop: schedule a backed-off retry when allowed.
+
+        Manual disconnects (``_user_disconnected``) and profiles without
+        the flag never retry; the ladder grows 2s → 5s → 10s → 30s → 60s
+        and resets once a reconnect succeeds.
+        """
+        if (
+            self._user_disconnected
+            or not self._last_spec.auto_reconnect
+            or self._reconnect_timer.isActive()
+        ):
+            return
+        delay = reconnect_delay_seconds(self._reconnect_attempts)
+        self._reconnect_attempts += 1
+        self._set_status(
+            tr("Connection lost - reconnecting in {seconds}s...", seconds=delay)
+        )
+        self._reconnect_timer.setInterval(delay * 1000)
+        self._reconnect_timer.start()
+
+    def _do_auto_reconnect(self) -> None:
+        """The backoff elapsed: reopen the same connection, same profile."""
+        self._connect(self._last_spec, self._current_profile)
+
     # -- command input / history --------------------------------------------
 
     def _expand_text(self, text: str) -> str:
@@ -967,16 +1131,23 @@ class SessionWindow(QWidget):
         that is not a known command is left for the normal send path.
         """
         result = interpret_command(
-            line, self._variables, self._aliases, self._speedwalks
+            line,
+            self._variables,
+            self._aliases,
+            self._speedwalks,
+            self._alarms,
         )
         if result.echo:
             self._append_plain(result.echo + "\n")
         if result.command == "PATH":
             self._speedwalks.save()  # #PATH recordings persist to paths.json
+        if result.command == "LOG":
+            self._handle_log_command(result.payload)
         return result.consumed
 
     def _submit_command(self) -> None:
         command = self._input.text()
+        self._completer.reset()  # a new line starts a fresh completion cycle
         if self._client is None or not self._client.is_connected:
             # Session ended (or never opened): Enter triggers a reconnect
             # instead of complaining; the typed text is kept.
@@ -1116,6 +1287,7 @@ class SessionWindow(QWidget):
             self._on_connect_menu()
 
     def _on_disconnect(self) -> None:
+        self._user_disconnected = True  # deliberate: never auto-reconnect
         self._teardown_client()
         self._set_status("Disconnected.")
 
@@ -1154,6 +1326,7 @@ class SessionWindow(QWidget):
                     character=profile.character,
                     character_password=profile.password,
                     auto_login=profile.auto_login,
+                    auto_reconnect=profile.auto_reconnect,
                     background=profile.background,
                 ),
                 profile,
@@ -1165,6 +1338,7 @@ class SessionWindow(QWidget):
         profile: Optional[Profile] = None,
     ) -> None:
         self._teardown_client()
+        self._user_disconnected = False  # a fresh connect may auto-retry
         self._parser.reset()
         self._last_spec = spec
         self._current_profile = profile
@@ -1197,6 +1371,7 @@ class SessionWindow(QWidget):
                 spec.key_file,
                 on_text=self.text_received.emit,
                 on_status=self.network_status.emit,
+                on_closed=self.connection_lost.emit,
             )
         else:
             self._client = TelnetClient(
@@ -1204,7 +1379,13 @@ class SessionWindow(QWidget):
                 spec.port,
                 on_text=self.text_received.emit,
                 on_status=self.network_status.emit,
+                on_closed=self.connection_lost.emit,
             )
+        if (
+            user_settings.get_setting("session_log")
+            and not self._logger.is_active
+        ):
+            self._start_session_log()  # one log file per session
         asyncio.run_coroutine_threadsafe(self._connect_coroutine(), self._loop)
 
     def _ensure_loop_thread(self) -> bool:
@@ -1225,13 +1406,19 @@ class SessionWindow(QWidget):
             await self._client.connect()
         except ConnectionError as exc:
             self.network_status.emit(str(exc))
+            if self._last_spec.auto_reconnect:
+                # The link never came up: back off and try again.
+                self.connection_lost.emit()
         except Exception as exc:  # surface anything unexpected, never crash
             self.network_status.emit(tr("Could not connect: {error}", error=exc))
+            if self._last_spec.auto_reconnect:
+                self.connection_lost.emit()
 
     def _teardown_client(self) -> None:
         self._idle_timer.stop()
         self._speedwalk_timer.stop()
         self._speedwalk_queue = []
+        self._reconnect_timer.stop()  # a manual close cancels any retry
         client, self._client = self._client, None
         if client is None:
             return
@@ -1250,6 +1437,8 @@ class SessionWindow(QWidget):
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         self._teardown_client()
+        self._alarms.cancel_all()
+        self._logger.stop()
         self._copy_monitor.stop()
         if self._loop_thread is not None:
             self._loop_thread.stop()

@@ -27,6 +27,7 @@ class InterpretResult:
     consumed: bool = False  # True: a local command, do not send it
     echo: str = ""  # text "#ECHO" wants printed to the output page
     command: str = ""  # which "#command" ran ("" when not consumed)
+    payload: str = ""  # raw args for commands the pane acts on ("#LOG")
 
 
 class AliasStore:
@@ -86,6 +87,7 @@ def interpret_command(
     variables: VariableStore,
     aliases: AliasStore,
     speedwalks: Any = None,
+    alarms: Any = None,
 ) -> InterpretResult:
     """Parse *line* as a zMUD ``#command`` and run it against the stores.
 
@@ -93,7 +95,9 @@ def interpret_command(
     sent to the MUD.  Anything that is not a known command - including an
     unknown ``#`` line and a bare ``#`` - is left for the normal send path.
     ``speedwalks`` is an optional speedwalk store (a
-    :class:`~speedwalk.SpeedwalkStore`) that ``#PATH`` records into; it is
+    :class:`~speedwalk.SpeedwalkStore`) that ``#PATH`` records into, and
+    ``alarms`` an optional alarm scheduler (a
+    :class:`~timers.AlarmScheduler`) that ``#ALARM`` schedules on; both are
     typed loosely so this module stays free of Qt and store imports.
     """
     text = line.strip()
@@ -105,7 +109,7 @@ def interpret_command(
     command = match.group(1).upper()
     args = match.group(2).strip()
 
-    result = _dispatch(command, args, variables, aliases, speedwalks)
+    result = _dispatch(command, args, variables, aliases, speedwalks, alarms)
     if result.consumed:
         result.command = command
     return result
@@ -117,6 +121,7 @@ def _dispatch(
     variables: VariableStore,
     aliases: AliasStore,
     speedwalks: Any,
+    alarms: Any,
 ) -> InterpretResult:
     if command == "VAR":
         return _do_var(args, variables)
@@ -138,9 +143,39 @@ def _dispatch(
         return InterpretResult(consumed=True, echo=args)
     if command == "PATH":
         return _do_path(args, speedwalks)
+    if command == "ALARM":
+        return _do_alarm(args, alarms)
+    if command == "LOG":
+        # The pane owns the log file; it acts on the raw args ("on", "off"
+        # or a path) itself.
+        return InterpretResult(consumed=True, payload=args)
     # Unknown "#command": leave it for the normal send path (no behaviour
     # change for text that is not a known command).
     return InterpretResult(consumed=False)
+
+
+def _do_alarm(args: str, alarms: Any) -> InterpretResult:
+    """Schedule a one-shot alarm: ``#ALARM 30 {look east}``.
+
+    The body may be brace-wrapped (zMUD style) or bare.  Bad or missing
+    arguments are consumed silently (never sent to the MUD), and without a
+    scheduler there is nothing to schedule - the line is still consumed so
+    an ``#ALARM`` can never leak to the server.
+    """
+    if alarms is None:
+        return InterpretResult(consumed=True)
+    parts = args.split(None, 1)
+    if not parts:
+        return InterpretResult(consumed=True)
+    try:
+        seconds = int(parts[0])
+    except ValueError:
+        return InterpretResult(consumed=True)  # not a number: ignore
+    body = parts[1] if len(parts) > 1 else ""
+    if len(body) >= 2 and body.startswith("{") and body.endswith("}"):
+        body = body[1:-1]
+    alarms.schedule(seconds, body.strip())
+    return InterpretResult(consumed=True)
 
 
 def _do_path(args: str, speedwalks: Any) -> InterpretResult:

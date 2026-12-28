@@ -206,6 +206,41 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh_TW": "啟動網路執行緒失敗。", "ja": "ネットワークスレッドの起動に失敗しました。",
         "ko": "네트워크 스레드 시작 실패.",
     },
+    "Macros...": {"zh_TW": "巨集...", "ja": "マクロ...", "ko": "매크로..."},
+    "Macros": {"zh_TW": "巨集", "ja": "マクロ", "ko": "매크로"},
+    "Keys": {"zh_TW": "按鍵", "ja": "キー", "ko": "키"},
+    "Log Session": {
+        "zh_TW": "工作階段記錄", "ja": "セッション記録", "ko": "세션 기록",
+    },
+    "Log Timestamps": {
+        "zh_TW": "記錄時間戳記", "ja": "タイムスタンプを記録", "ko": "타임스탬프 기록",
+    },
+    "Log Raw (keep ANSI)": {
+        "zh_TW": "原始記錄(保留 ANSI)", "ja": "生ログ(ANSI 保持)", "ko": "원본 기록(ANSI 유지)",
+    },
+    "Logging to {path}.": {
+        "zh_TW": "記錄至 {path}。", "ja": "{path} に記録します。", "ko": "{path} 에 기록합니다.",
+    },
+    "Could not start session logging.": {
+        "zh_TW": "無法啟動工作階段記錄。", "ja": "セッション記録を開始できませんでした。",
+        "ko": "세션 기록을 시작할 수 없습니다.",
+    },
+    "Session logging stopped.": {
+        "zh_TW": "工作階段記錄已停止。", "ja": "セッション記録を停止しました。",
+        "ko": "세션 기록이 중지되었습니다.",
+    },
+    "Connection lost - reconnecting in {seconds}s...": {
+        "zh_TW": "連線遺失 - {seconds} 秒後重新連線...",
+        "ja": "切断 - {seconds} 秒後に再接続します...",
+        "ko": "연결 끊김 - {seconds}초 후 다시 연결...",
+    },
+    "Alarm fired.": {
+        "zh_TW": "警報已觸發。", "ja": "アラームが発火しました。", "ko": "알람 발동.",
+    },
+    "Auto-reconnect after an unexpected disconnect": {
+        "zh_TW": "意外斷線後自動重連", "ja": "予期しない切断後に自動再接続",
+        "ko": "예기치 않은 끊김 후 자동 재연결",
+    },
 }
 
 _current = "en"

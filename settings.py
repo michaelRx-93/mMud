@@ -20,6 +20,9 @@ DEFAULTS: dict[str, Any] = {
     "language": "en",
     "right_click_paste": False,
     "speedwalk_ms": 250,
+    "session_log": False,  # log every session to <config>/logs/ on connect
+    "log_timestamps": True,  # prefix each logged line with its local time
+    "log_raw": False,  # False: log ANSI-stripped text (matches the screen)
 }
 
 _cache: Optional[dict[str, Any]] = None

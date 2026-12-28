@@ -63,6 +63,7 @@ class SSHClient:
         key_file: str,
         on_text: Callable[[str], None],
         on_status: Callable[[str], None],
+        on_closed: Optional[Callable[[], None]] = None,
     ) -> None:
         self._host = host
         self._port = port
@@ -71,6 +72,7 @@ class SSHClient:
         self._key_file = key_file
         self._on_text = on_text
         self._on_status = on_status
+        self._on_closed = on_closed
         self._session: Optional[paramiko.SSHClient | paramiko.Transport] = None
         self._channel: Optional[paramiko.Channel] = None
         self._read_task: Optional[asyncio.Task[None]] = None
@@ -210,6 +212,16 @@ class SSHClient:
         except Exception:
             return b""
 
+    def _notify_closed(self) -> None:
+        """Report an *unexpected* disconnect (never a manual ``aclose``).
+
+        Used by auto-reconnect; ``_closing`` marks deliberate closes.  Qt
+        signals are passed as the callback, so calling from the network
+        thread is safe.
+        """
+        if not self._closing and self._on_closed is not None:
+            self._on_closed()
+
     async def _read_loop(self) -> None:
         loop = asyncio.get_running_loop()
         try:
@@ -220,6 +232,7 @@ class SSHClient:
                 if data == b"":
                     if not self._closing:
                         self._on_status(tr("Connection closed by the server."))
+                        self._notify_closed()
                     break
                 payload = self._stripper.feed(data)
                 dump_raw(payload)
@@ -246,3 +259,4 @@ class SSHClient:
         except Exception as exc:
             if not self._closing:
                 self._on_status(tr("Connection error: {error}", error=exc))
+                self._notify_closed()

@@ -3,7 +3,7 @@
 APP_NAME = "mMud"
 
 #: Semantic version shown in the About dialog.
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 
 AUTHOR = "Michael"
 

@@ -269,3 +269,51 @@ class TimerDialog(QDialog):
 
     def save(self) -> None:
         save_timers(self.specs())
+
+
+class AlarmScheduler:
+    """One-shot ``#ALARM`` commands (zMUD): fire *once* after N seconds.
+
+    Unlike :class:`TimerBar`'s repeat timers an alarm never restarts: when
+    its countdown reaches zero :attr:`fire_handler` is called with the
+    command text and the alarm is done.  Alarms live as long as their
+    parent widget and can all be cancelled at once (:meth:`cancel_all`).
+    """
+
+    def __init__(self, parent: Optional["QWidget"] = None) -> None:
+        super().__init__()
+        #: Called with the command text when an alarm reaches zero.
+        self.fire_handler: Optional[Callable[[str], None]] = None
+        self._parent = parent
+        self._timers: list[QTimer] = []
+
+    @property
+    def pending(self) -> int:
+        """How many alarms are still counting down."""
+        return len(self._timers)
+
+    def schedule(self, seconds: int, command: str) -> bool:
+        """Fire *command* once after *seconds*; False for empty/invalid."""
+        if not command.strip() or seconds <= 0:
+            return False
+        timer = QTimer(self._parent)
+        timer.setSingleShot(True)
+        timer.setInterval(seconds * 1000)
+        timer.timeout.connect(lambda: self._fire(timer, command))
+        self._timers.append(timer)
+        timer.start()
+        return True
+
+    def _fire(self, timer: QTimer, command: str) -> None:
+        """One alarm reached zero: drop it, then hand the command over."""
+        if timer in self._timers:
+            self._timers.remove(timer)
+        timer.deleteLater()
+        if self.fire_handler is not None:
+            self.fire_handler(command)
+
+    def cancel_all(self) -> None:
+        """Stop every pending alarm (used on pane close)."""
+        for timer in self._timers:
+            timer.stop()
+        self._timers = []
