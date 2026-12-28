@@ -29,6 +29,7 @@ from main_window import SessionWindow
 from quick_dialogs import HotkeyDialog, KeywordDialog
 from settings import get_setting, set_setting
 from gauges import GaugeDialog
+from macros import MacroDialog
 from speedwalk import SpeedwalkDialog
 from timers import TimerDialog
 from triggers import OnInputDialog, TriggerDialog
@@ -88,6 +89,7 @@ class MudFrame(QMainWindow):
         options_menu.addAction(tr("Timers..."), self._delegate_timers)
         options_menu.addAction(tr("Gauges..."), self._delegate_gauges)
         options_menu.addAction(tr("Speedwalk..."), self._delegate_speedwalk)
+        options_menu.addAction(tr("Macros..."), self._delegate_macros)
         options_menu.addAction(tr("Font..."), self._delegate_font)
         options_menu.addSeparator()
         paste_action = options_menu.addAction(
@@ -96,6 +98,18 @@ class MudFrame(QMainWindow):
         paste_action.setCheckable(True)
         paste_action.setChecked(bool(get_setting("right_click_paste")))
         paste_action.toggled.connect(self._on_right_click_paste)
+        log_action = options_menu.addAction(tr("Log Session"))
+        log_action.setCheckable(True)
+        log_action.setChecked(bool(get_setting("session_log")))
+        log_action.toggled.connect(self._on_log_session)
+        timestamps_action = options_menu.addAction(tr("Log Timestamps"))
+        timestamps_action.setCheckable(True)
+        timestamps_action.setChecked(bool(get_setting("log_timestamps")))
+        timestamps_action.toggled.connect(self._on_log_timestamps)
+        raw_action = options_menu.addAction(tr("Log Raw (keep ANSI)"))
+        raw_action.setCheckable(True)
+        raw_action.setChecked(bool(get_setting("log_raw")))
+        raw_action.toggled.connect(self._on_log_raw)
         profiles_action = options_menu.addAction(tr("Profiles..."))
         profiles_action.setShortcut("Ctrl+P")
         profiles_action.triggered.connect(self._delegate_profiles)
@@ -256,6 +270,12 @@ class MudFrame(QMainWindow):
             dialog.save()
             self._reload_config()
 
+    def _delegate_macros(self) -> None:
+        dialog = MacroDialog(self)
+        if dialog.exec():
+            dialog.save()
+            self._reload_config()
+
     def _delegate_font(self) -> None:
         dialog = FontDialog(self)
         if dialog.exec():
@@ -265,6 +285,18 @@ class MudFrame(QMainWindow):
     def _on_right_click_paste(self, checked: bool) -> None:
         """Persist the zMUD-style right-click-paste option (default off)."""
         set_setting("right_click_paste", checked)
+
+    def _on_log_session(self, checked: bool) -> None:
+        """Persist the log-every-session option (default off)."""
+        set_setting("session_log", checked)
+
+    def _on_log_timestamps(self, checked: bool) -> None:
+        """Persist the per-line timestamp option (default on)."""
+        set_setting("log_timestamps", checked)
+
+    def _on_log_raw(self, checked: bool) -> None:
+        """Persist the keep-ANSI option (default off: log matches screen)."""
+        set_setting("log_raw", checked)
 
     def _reload_config(self) -> None:
         for pane in (w.widget() for w in self._mdi.subWindowList()):

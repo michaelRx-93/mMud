@@ -33,6 +33,7 @@ class Profile:
     ssh_key_file: str = ""
     comments: str = ""
     auto_login: bool = False
+    auto_reconnect: bool = False  # retry with backoff after a dropped link
     login_prompts: list = field(default_factory=list)
     background: str = "#000000"
 

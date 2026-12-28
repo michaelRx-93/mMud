@@ -182,11 +182,14 @@ class TelnetClient:
         port: int,
         on_text: Callable[[str], None],
         on_status: Callable[[str], None],
+        on_closed: Optional[Callable[[], None]] = None,
     ) -> None:
         self._host = host
         self._port = port
         self._on_text = on_text
         self._on_status = on_status
+        self._on_closed = on_closed
+        self._manual_close = False
         self._reader: Optional[asyncio.StreamReader] = None
         self._writer: Optional[asyncio.StreamWriter] = None
         self._read_task: Optional[asyncio.Task[None]] = None
@@ -212,6 +215,7 @@ class TelnetClient:
         self._stripper = TelnetStripper()
         self._decoder = StreamingDecoder()
         self._fallback_reported = False
+        self._manual_close = False
         try:
             self._reader, self._writer = await asyncio.wait_for(
                 asyncio.open_connection(self._host, self._port),
@@ -232,7 +236,12 @@ class TelnetClient:
         await self._writer.drain()
 
     async def aclose(self) -> None:
-        """Cancel the read loop and close the socket (idempotent)."""
+        """Cancel the read loop and close the socket (idempotent).
+
+        Marks the close as manual so an unexpected-disconnect notification
+        (used by auto-reconnect) is never raised for a deliberate close.
+        """
+        self._manual_close = True
         if self._read_task is not None:
             self._read_task.cancel()
             self._read_task = None
@@ -245,6 +254,16 @@ class TelnetClient:
             self._writer = None
             self._reader = None
 
+    def _notify_closed(self) -> None:
+        """Report an *unexpected* disconnect (never a manual ``aclose``).
+
+        Used by auto-reconnect: the pane learns the session died on its own
+        and can schedule a retry.  Qt signals are passed as the callback, so
+        this is safe to call from the network thread.
+        """
+        if not self._manual_close and self._on_closed is not None:
+            self._on_closed()
+
     async def _read_loop(self) -> None:
         assert self._reader is not None and self._writer is not None
         try:
@@ -252,6 +271,7 @@ class TelnetClient:
                 chunk = await self._reader.read(4096)
                 if not chunk:
                     self._on_status(tr("Connection closed by the server."))
+                    self._notify_closed()
                     break
                 payload = self._stripper.feed(chunk)
                 dump_raw(payload)
@@ -276,6 +296,7 @@ class TelnetClient:
             raise
         except (ConnectionResetError, OSError) as exc:
             self._on_status(tr("Connection error: {error}", error=exc))
+            self._notify_closed()
         finally:
             if self._writer is not None:
                 self._writer.close()
