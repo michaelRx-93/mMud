@@ -33,7 +33,9 @@ class Profile:
     ssh_key_file: str = ""
     comments: str = ""
     auto_login: bool = False
-    auto_reconnect: bool = False  # retry with backoff after a dropped link
+    # zMUD-style: retry every 15 s after an unexpected drop (the
+    # profile-dialog checkbox is the opt-out).
+    auto_reconnect: bool = True
     login_prompts: list = field(default_factory=list)
     background: str = "#000000"
 
