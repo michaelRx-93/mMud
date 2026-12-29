@@ -14,7 +14,6 @@ hotkeys above the input, and keyword quick responses.
 from __future__ import annotations
 
 import asyncio
-import getpass
 import os
 import re
 import threading
@@ -39,16 +38,11 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QColorDialog,
-    QComboBox,
     QDialog,
-    QDialogButtonBox,
-    QFormLayout,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QMenu,
     QPushButton,
-    QSpinBox,
     QSplitter,
     QTextEdit,
     QVBoxLayout,
@@ -113,23 +107,9 @@ _LIGHT_TEXT = "#e8e8e8"
 #: Seconds of input silence before the keep-alive blank line is sent.
 IDLE_PREVENTION_SECONDS = 30.0
 
-#: Backoff ladder (seconds) for auto-reconnect after an unexpected drop;
-#: the last value repeats for as long as the server stays down.
-RECONNECT_BACKOFF_SECONDS = (2, 5, 10, 30, 60)
-
-
-def reconnect_delay_seconds(attempt: int) -> int:
-    """Delay before retry *attempt* (0-based), capped at the ladder top."""
-    ladder = RECONNECT_BACKOFF_SECONDS
-    return ladder[min(max(attempt, 0), len(ladder) - 1)]
-
-
-def default_username() -> str:
-    """Best-effort local username for the SSH dialog's default."""
-    try:
-        return getpass.getuser()
-    except Exception:
-        return ""
+#: Seconds between auto-reconnect retries after an unexpected drop.
+#: zMUD-style: one fixed interval (the profile checkbox is the opt-out).
+RECONNECT_INTERVAL_SECONDS = 15
 
 
 #: ZMUD-style escape notation: "^[" stands for the ESC character (0x1b).
@@ -280,94 +260,10 @@ class ConnectionSpec:
     character: str = ""  # MUD login name, validated inside the tunnel
     character_password: str = ""
     auto_login: bool = False
-    auto_reconnect: bool = False  # retry with backoff after a dropped link
+    # zMUD-style: retry every RECONNECT_INTERVAL_SECONDS after an
+    # unexpected drop (the profile checkbox is the opt-out).
+    auto_reconnect: bool = True
     background: str = "#000000"
-
-
-class ConnectDialog(QDialog):
-    """Modal dialog asking for transport, host, port and SSH credentials.
-
-    The SSH rows are hidden while Telnet is selected.  Credentials are kept
-    in memory only (so Reconnect can replay them); nothing is written to
-    disk.
-    """
-
-    def __init__(
-        self,
-        spec: ConnectionSpec,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(tr("Connect to MUD"))
-        form = QFormLayout(self)
-
-        self._transport_combo = QComboBox()
-        self._transport_combo.addItems(["Telnet", "SSH"])
-        self._transport_combo.setCurrentIndex(1 if spec.transport == "ssh" else 0)
-
-        self._host_edit = QLineEdit(spec.host)
-        self._host_edit.setPlaceholderText(tr("e.g. mud.example.org"))
-        self._port_spin = QSpinBox()
-        self._port_spin.setRange(1, 65535)
-        self._port_spin.setValue(spec.port)
-        self._user_edit = QLineEdit(spec.username or default_username())
-        self._password_edit = QLineEdit(spec.password)
-        self._password_edit.setEchoMode(QLineEdit.Password)
-        self._key_edit = QLineEdit(spec.key_file)
-        self._key_edit.setPlaceholderText(tr("optional private key path"))
-
-        self._user_label = QLabel(tr("Username:"))
-        self._password_label = QLabel(tr("Password:"))
-        self._key_label = QLabel(tr("Key file:"))
-
-        form.addRow(tr("Transport:"), self._transport_combo)
-        form.addRow(tr("Host:"), self._host_edit)
-        form.addRow(tr("Port:"), self._port_spin)
-        form.addRow(self._user_label, self._user_edit)
-        form.addRow(self._password_label, self._password_edit)
-        form.addRow(self._key_label, self._key_edit)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        form.addRow(buttons)
-
-        self._transport_combo.currentIndexChanged.connect(self._on_transport_changed)
-        self._on_transport_changed()
-
-    def _on_transport_changed(self) -> None:
-        ssh = self.transport == "ssh"
-        for widget in (
-            self._user_label,
-            self._user_edit,
-            self._password_label,
-            self._password_edit,
-            self._key_label,
-            self._key_edit,
-        ):
-            widget.setVisible(ssh)
-        # Swap the default port when the field still holds the other
-        # transport's default.
-        if ssh and self._port_spin.value() == 23:
-            self._port_spin.setValue(22)
-        elif not ssh and self._port_spin.value() == 22:
-            self._port_spin.setValue(23)
-
-    @property
-    def transport(self) -> str:
-        return "ssh" if self._transport_combo.currentIndex() == 1 else "telnet"
-
-    def spec(self) -> ConnectionSpec:
-        return ConnectionSpec(
-            transport=self.transport,
-            host=self._host_edit.text().strip(),
-            port=self._port_spin.value(),
-            username=self._user_edit.text().strip(),
-            password=self._password_edit.text(),
-            key_file=self._key_edit.text().strip(),
-        )
 
 
 class CommandInput(QLineEdit):
@@ -499,7 +395,6 @@ class SessionWindow(QWidget):
         self._macro_shortcuts: list[QShortcut] = []
         self._completer = Completer()
         self._recent_words: deque[str] = deque(maxlen=WORD_BANK_LIMIT)
-        self._reconnect_attempts = 0
         self._user_disconnected = False
         # v0.3.0 backdrop: the configured image (None when unset or
         # corrupt), its fit mode and the terminal transparency; refreshed
@@ -643,8 +538,8 @@ class SessionWindow(QWidget):
         self._speedwalk_timer = QTimer(self)
         self._speedwalk_timer.timeout.connect(self._speedwalk_tick)
 
-        # Auto-reconnect: one-shot retry after an unexpected drop, with a
-        # growing backoff (see reconnect_delay_seconds / _on_connection_lost).
+        # Auto-reconnect: one-shot retry after an unexpected drop at the
+        # fixed zMUD-style interval (see _on_connection_lost).
         self._reconnect_timer = QTimer(self)
         self._reconnect_timer.setSingleShot(True)
         self._reconnect_timer.timeout.connect(self._do_auto_reconnect)
@@ -742,8 +637,6 @@ class SessionWindow(QWidget):
         self._set_status(message)
         self._append_plain(message + "\n")
         if message.startswith("Connected"):
-            # A successful (re)connect ends the backoff ladder.
-            self._reconnect_attempts = 0
             self._reset_idle()
 
     def _append_plain(self, text: str) -> None:
@@ -1162,11 +1055,11 @@ class SessionWindow(QWidget):
     # -- auto-reconnect --------------------------------------------------------
 
     def _on_connection_lost(self) -> None:
-        """An unexpected drop: schedule a backed-off retry when allowed.
+        """An unexpected drop: retry at the fixed interval, zMUD-style.
 
-        Manual disconnects (``_user_disconnected``) and profiles without
-        the flag never retry; the ladder grows 2s → 5s → 10s → 30s → 60s
-        and resets once a reconnect succeeds.
+        Manual disconnects (``_user_disconnected``) never retry, and
+        profiles that opted out via the checkbox never retry either;
+        every retry waits :data:`RECONNECT_INTERVAL_SECONDS` (15 s).
         """
         if (
             self._user_disconnected
@@ -1174,12 +1067,13 @@ class SessionWindow(QWidget):
             or self._reconnect_timer.isActive()
         ):
             return
-        delay = reconnect_delay_seconds(self._reconnect_attempts)
-        self._reconnect_attempts += 1
         self._set_status(
-            tr("Connection lost - reconnecting in {seconds}s...", seconds=delay)
+            tr(
+                "Connection lost - reconnecting in {seconds}s...",
+                seconds=RECONNECT_INTERVAL_SECONDS,
+            )
         )
-        self._reconnect_timer.setInterval(delay * 1000)
+        self._reconnect_timer.setInterval(RECONNECT_INTERVAL_SECONDS * 1000)
         self._reconnect_timer.start()
 
     def _do_auto_reconnect(self) -> None:
@@ -1348,18 +1242,19 @@ class SessionWindow(QWidget):
 
     # -- connection management ------------------------------------------------
 
-    def _on_connect_menu(self) -> None:
-        dialog = ConnectDialog(self._last_spec, self)
-        if dialog.exec() == QDialog.Accepted and dialog.spec().host:
-            self._connect(dialog.spec())
-
     def _on_reconnect(self) -> None:
+        """Reconnect the previous session; pick a profile when there is none.
+
+        With a previous session this simply reopens it (keeping the
+        profile association so auto-login keeps persisting).  With no
+        previous session - a brand-new pane - it opens the profile
+        database, the same place File -> Connect... goes (zMUD's
+        Reconnect opens its character database too).
+        """
         if self._last_spec.host:
-            # Keep the profile association so auto-login keeps persisting
-            # to the same profile after a reconnect.
             self._connect(self._last_spec, self._current_profile)
         else:
-            self._on_connect_menu()
+            self._on_profiles_menu()
 
     def _on_disconnect(self) -> None:
         self._user_disconnected = True  # deliberate: never auto-reconnect

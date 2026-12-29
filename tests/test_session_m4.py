@@ -3,23 +3,26 @@
 These drive an offscreen :class:`~main_window.SessionWindow` with the
 network send stubbed out and every persistent store isolated in
 ``tmp_path``, so they verify the actual wiring - #LOG, #ALARM, macros,
-tab completion and the auto-reconnect ladder - without touching a socket
-or the real user config.
+tab completion and the zMUD-style auto-reconnect - without touching a
+socket or the real user config.
 """
 
 from __future__ import annotations
 
+import json
 import os
 
 import macros as macros_module
+import profiles as profiles_module
 import pytest
 import session_log
 from main_window import (
+    RECONNECT_INTERVAL_SECONDS,
     ConnectionSpec,
     SessionWindow,
-    reconnect_delay_seconds,
 )
 from macros import MacroSpec
+from profiles import Profile, load_profiles
 
 
 class _FakeClient:
@@ -45,45 +48,78 @@ def session(qapp, tmp_path, monkeypatch):
     pane.close()
 
 
-# -- auto-reconnect ladder --------------------------------------------------------
+# -- auto-reconnect (zMUD-style fixed interval) ----------------------------------
 
 
-def test_reconnect_delay_ladder():
-    assert reconnect_delay_seconds(0) == 2
-    assert reconnect_delay_seconds(1) == 5
-    assert reconnect_delay_seconds(2) == 10
-    assert reconnect_delay_seconds(3) == 30
-    assert reconnect_delay_seconds(4) == 60
-    assert reconnect_delay_seconds(9) == 60  # capped, never grows forever
-    assert reconnect_delay_seconds(-1) == 2  # defensive clamp
+def test_reconnect_interval_is_fixed():
+    # zMUD retries dropped sessions on one fixed interval, not a ladder.
+    assert RECONNECT_INTERVAL_SECONDS == 15
 
 
-def test_connection_lost_schedules_backed_off_retry(session):
-    session._last_spec = ConnectionSpec(host="mud.example", auto_reconnect=True)
-    attempts: list[tuple[str, object]] = []
-    session._connect = lambda spec, profile=None: attempts.append(
-        (spec.host, profile)
-    )
+def test_connection_lost_schedules_fixed_interval_retry(session):
+    # The default is ON (zMUD-style): a loss retries after 15 s ...
+    session._last_spec = ConnectionSpec(host="mud.example")
     session._on_connection_lost()
     assert session._reconnect_timer.isActive()
-    assert session._reconnect_timer.interval() == 2000
-    # A second loss while a retry is pending changes nothing.
+    assert session._reconnect_timer.interval() == 15_000
+    # ... and a second loss keeps the same interval (no growth).
     session._reconnect_timer.stop()
     session._on_connection_lost()
-    assert session._reconnect_timer.interval() == 5000  # ladder grew
+    assert session._reconnect_timer.interval() == 15_000
 
 
-def test_connection_lost_ignored_without_flag(session):
-    session._last_spec = ConnectionSpec(host="mud.example")  # flag off
+def test_connection_lost_ignored_when_opted_out(session):
+    session._last_spec = ConnectionSpec(
+        host="mud.example", auto_reconnect=False
+    )
     session._on_connection_lost()
     assert not session._reconnect_timer.isActive()
 
 
 def test_manual_disconnect_never_reconnects(session):
-    session._last_spec = ConnectionSpec(host="mud.example", auto_reconnect=True)
+    session._last_spec = ConnectionSpec(host="mud.example")
     session._user_disconnected = True
     session._on_connection_lost()
     assert not session._reconnect_timer.isActive()
+
+
+def test_reconnect_without_session_opens_the_profiles_dialog(session):
+    # Bug fix: a brand-new pane's Reconnect opens the profile database
+    # (not a raw connect form, and it never connects blindly).
+    calls: list[str] = []
+    session._last_spec = ConnectionSpec()  # never connected: no host
+    session._on_profiles_menu = lambda: calls.append("profiles")
+    session._connect = lambda spec, profile=None: calls.append("connect")
+    session._on_reconnect()
+    assert calls == ["profiles"]
+
+
+def test_reconnect_with_session_reconnects_the_same_spec(session):
+    spec = ConnectionSpec(host="mud.example")
+    session._last_spec = spec
+    seen: list[tuple[ConnectionSpec, object]] = []
+    session._connect = lambda s, profile=None: seen.append((s, profile))
+    session._on_reconnect()
+    # Same spec, same profile association - simply reconnect the previous.
+    assert seen == [(spec, None)]
+
+
+def test_auto_reconnect_defaults_on():
+    # zMUD retries dropped sessions out of the box; the profile-dialog
+    # checkbox is the opt-out.
+    assert ConnectionSpec().auto_reconnect is True
+    assert Profile().auto_reconnect is True
+
+
+def test_legacy_profile_gets_auto_reconnect(tmp_path, monkeypatch):
+    # profiles.json written before the field existed loads as enabled.
+    monkeypatch.setattr(profiles_module, "config_dir", lambda: str(tmp_path))
+    path = os.path.join(str(tmp_path), "profiles.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump([{"title": "Old", "host": "mud.example"}], handle)
+    loaded = load_profiles()
+    assert len(loaded) == 1
+    assert loaded[0].auto_reconnect is True
 
 
 # -- #LOG -------------------------------------------------------------------------
