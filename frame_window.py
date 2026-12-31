@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtWidgets import (
+    QDialog,
     QMainWindow,
     QMdiArea,
     QMdiSubWindow,
@@ -26,7 +27,9 @@ import meta
 from appearance import FontDialog
 from background import BackgroundDialog
 from i18n import tr
-from main_window import SessionWindow
+from main_window import SessionWindow, spec_from_profile
+from profile_dialog import ProfileDialog
+from profiles import load_profiles, save_profiles
 from quick_dialogs import HotkeyDialog, KeywordDialog
 from settings import get_setting, set_setting
 from gauges import GaugeDialog
@@ -54,7 +57,10 @@ class MudFrame(QMainWindow):
 
         self._mdi.subWindowActivated.connect(self._on_active_changed)
         i18n.on_language_change(self._refresh_language)
-        self._new_session()
+        # No session window here any more: app.py schedules
+        # open_startup_profiles() once the frame is on screen, so launch
+        # opens the profile database instead.  A cancelled launch leaves
+        # the empty frame - Connect/Reconnect spin a pane up on demand.
 
     # -- UI -------------------------------------------------------------------
 
@@ -185,6 +191,39 @@ class MudFrame(QMainWindow):
         widget = sub.widget()
         return widget if isinstance(widget, SessionWindow) else None
 
+    def _ensure_pane(self) -> Optional[SessionWindow]:
+        """The active session pane, creating one when the MDI area is empty.
+
+        Bug fix: with no session window open, Connect / Reconnect used to
+        delegate to a nonexistent pane and silently do nothing.  They now
+        spin up a pane first, so the action always has somewhere to land.
+        """
+        pane = self._active()
+        if pane is None:
+            self._new_session()
+            pane = self._active()
+        return pane
+
+    def open_startup_profiles(self) -> None:
+        """Launch flow: open the profile database instead of a session.
+
+        Scheduled by ``app.py`` once the frame is on screen.  Choosing a
+        profile creates a session window and connects it; cancelling
+        leaves the empty frame on purpose (File -> Connect... and Ctrl+R
+        still work - they create a pane via :meth:`_ensure_pane`).
+        """
+        dialog = ProfileDialog(load_profiles(), None)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        profiles = dialog.profiles()
+        save_profiles(profiles)
+        profile = dialog.selected_profile()
+        if dialog.connect_requested() and profile is not None and profile.host:
+            self._new_session()
+            pane = self._active()
+            if pane is not None:
+                pane._connect(spec_from_profile(profile), profile)
+
     def _on_active_changed(self, _current: Optional[QMdiSubWindow]) -> None:
         pane = self._active()
         if pane is None:
@@ -203,7 +242,7 @@ class MudFrame(QMainWindow):
     # -- delegations to the active pane ----------------------------------------
 
     def _delegate_reconnect(self) -> None:
-        pane = self._active()
+        pane = self._ensure_pane()
         if pane is not None:
             pane._on_reconnect()
 
@@ -228,7 +267,7 @@ class MudFrame(QMainWindow):
             pane._on_color_map_menu()  # type: ignore[attr-defined]
 
     def _delegate_profiles(self) -> None:
-        pane = self._active()
+        pane = self._ensure_pane()
         if pane is not None:
             pane._on_profiles_menu()  # type: ignore[attr-defined]
 

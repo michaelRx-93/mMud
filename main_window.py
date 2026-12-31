@@ -266,6 +266,28 @@ class ConnectionSpec:
     background: str = "#000000"
 
 
+def spec_from_profile(profile: Profile) -> ConnectionSpec:
+    """Build the runtime connection spec for a saved profile.
+
+    Shared by the profile-dialog connect flow and the launch flow, so
+    both open exactly the same connection (including the auto-reconnect
+    and auto-login settings).
+    """
+    return ConnectionSpec(
+        transport=profile.transport,
+        host=profile.host,
+        port=profile.port,
+        username=profile.ssh_username,
+        password=profile.ssh_password,
+        key_file=profile.ssh_key_file,
+        character=profile.character,
+        character_password=profile.password,
+        auto_login=profile.auto_login,
+        auto_reconnect=profile.auto_reconnect,
+        background=profile.background,
+    )
+
+
 class CommandInput(QLineEdit):
     """Single-line command input with history recall on Up/Down.
 
@@ -1285,22 +1307,7 @@ class SessionWindow(QWidget):
         save_profiles(self._profiles)
         profile = dialog.selected_profile()
         if dialog.connect_requested() and profile is not None and profile.host:
-            self._connect(
-                ConnectionSpec(
-                    transport=profile.transport,
-                    host=profile.host,
-                    port=profile.port,
-                    username=profile.ssh_username,
-                    password=profile.ssh_password,
-                    key_file=profile.ssh_key_file,
-                    character=profile.character,
-                    character_password=profile.password,
-                    auto_login=profile.auto_login,
-                    auto_reconnect=profile.auto_reconnect,
-                    background=profile.background,
-                ),
-                profile,
-            )
+            self._connect(spec_from_profile(profile), profile)
 
     def _connect(
         self,

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -119,6 +119,9 @@ def main() -> int:
     )
     window = MudFrame()
     window.show()
+    # Launch opens the profile database, not a session window: deferred by
+    # one event-loop turn so the frame is on screen behind the dialog.
+    QTimer.singleShot(0, window.open_startup_profiles)
     return app.exec()
 
 
