@@ -237,6 +237,68 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "Alarm fired.": {
         "zh_TW": "警報已觸發。", "ja": "アラームが発火しました。", "ko": "알람 발동.",
     },
+    "Auto-reconnect in {seconds}s...": {
+        "zh_TW": "{seconds} 秒後自動重連...",
+        "ja": "{seconds} 秒後に自動再接続...",
+        "ko": "{seconds}초 후 자동 재연결...",
+    },
+    "Connection lost": {
+        "zh_TW": "連線遺失", "ja": "切断", "ko": "연결 끊김",
+    },
+    "The server closed the connection.": {
+        "zh_TW": "伺服器關閉了連線。", "ja": "サーバーが接続を閉じました。",
+        "ko": "서버가 연결을 닫았습니다.",
+    },
+    "Connect to:": {
+        "zh_TW": "連線至:", "ja": "接続先:", "ko": "연결:",
+    },
+    "Close this session window": {
+        "zh_TW": "關閉此session視窗", "ja": "このセッション窓を閉じる",
+        "ko": "이 세션 창 닫기",
+    },
+    "Close program": {
+        "zh_TW": "關閉程式", "ja": "プログラム終了", "ko": "프로그램 닫기",
+    },
+    "Recent commands": {
+        "zh_TW": "最近指令", "ja": "最近のコマンド", "ko": "최근 명령",
+    },
+    "(no commands yet)": {
+        "zh_TW": "（尚無指令）", "ja": "（コマンドなし）", "ko": "（명령 없음）",
+    },
+    "Start Logging...": {
+        "zh_TW": "開始記錄...", "ja": "記録開始...", "ko": "기록 시작...",
+    },
+    "Stop Logging": {
+        "zh_TW": "停止記錄", "ja": "記録停止", "ko": "기록 중지",
+    },
+    "Save log file": {
+        "zh_TW": "儲存記錄檔案", "ja": "ログファイルを保存", "ko": "로그 파일 저장",
+    },
+    "SSH user auth": {
+        "zh_TW": "SSH 使用者驗證", "ja": "SSHユーザー認証", "ko": "SSH 사용자 인증",
+    },
+    "Check/Test": {
+        "zh_TW": "檢查/測試", "ja": "チェック/テスト", "ko": "검사/테스트",
+    },
+    "Connection test": {
+        "zh_TW": "連線測試", "ja": "接続テスト", "ko": "연결 테스트",
+    },
+    "Handshake": {
+        "zh_TW": "交握", "ja": "ハンドシェイク", "ko": "핸드셰이크",
+    },
+    "reachable": {
+        "zh_TW": "可達", "ja": "到達可能", "ko": "도달 가능",
+    },
+    "blocked or unreachable": {
+        "zh_TW": "被封鎖或無法連線", "ja": "ブロックまたは到達不可",
+        "ko": "차단되었거나 도달 불가",
+    },
+    "no SSH banner on the port": {
+        "zh_TW": "該連接埠沒有 SSH banner", "ja": "ポートに SSH バナーがありません",
+        "ko": "포트에 SSH 배너 없음",
+    },
+    "OK": {"zh_TW": "正常", "ja": "正常", "ko": "정상"},
+    "Failed": {"zh_TW": "失敗", "ja": "失敗", "ko": "실패"},
     "Auto-reconnect after an unexpected disconnect": {
         "zh_TW": "意外斷線後自動重連", "ja": "予期しない切断後に自動再接続",
         "ko": "예기치 않은 끊김 후 자동 재연결",

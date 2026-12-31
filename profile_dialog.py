@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from profiles import Profile, new_uid
+from connection_check import ConnectionCheckDialog
 from i18n import tr
 
 
@@ -85,6 +86,12 @@ class ProfileDialog(QDialog):
         self._title_edit = QLineEdit()
         self._host_edit = QLineEdit()
         self._host_edit.setPlaceholderText("e.g. saint.spike.tw")
+        # v0.4.0: Check/Test sits left of the Host field - DNS, ping,
+        # handshake and RTT, run off the GUI thread.
+        self._check_button = QPushButton(tr("Check/Test"))
+        host_row = QHBoxLayout()
+        host_row.addWidget(self._check_button)
+        host_row.addWidget(self._host_edit, stretch=1)
         self._port_spin = QSpinBox()
         self._port_spin.setRange(1, 65535)
         self._transport_combo = QComboBox()
@@ -96,23 +103,34 @@ class ProfileDialog(QDialog):
         self._auto_reconnect_check = QCheckBox(
             tr("Auto-reconnect after an unexpected disconnect")
         )
+        # v0.4.0: the explicit "authenticate the SSH tunnel" switch -
+        # off (the default for new profiles) connects without SSH
+        # credentials; profiles that already carry them migrate to on.
+        self._ssh_auth_check = QCheckBox(tr("SSH user auth"))
         self._ssh_user_edit = QLineEdit()
         self._ssh_pass_edit = QLineEdit()
         self._ssh_pass_edit.setEchoMode(QLineEdit.Password)
         self._ssh_key_edit = QLineEdit()
         self._ssh_key_edit.setPlaceholderText(tr("optional private key path"))
+        self._ssh_rows: list[tuple[QLabel, QWidget]] = []
 
         form.addRow(tr("Title:"), self._title_edit)
-        form.addRow(tr("Host:"), self._host_edit)
+        form.addRow(tr("Host:"), host_row)
         form.addRow(tr("Port:"), self._port_spin)
         form.addRow(tr("Transport:"), self._transport_combo)
+        form.addRow("", self._ssh_auth_check)
         form.addRow(tr("Character:"), self._character_edit)
         form.addRow(tr("Password:"), self._password_edit)
         form.addRow("", self._auto_login_check)
         form.addRow("", self._auto_reconnect_check)
-        form.addRow(tr("SSH user:"), self._ssh_user_edit)
-        form.addRow(tr("SSH pass:"), self._ssh_pass_edit)
-        form.addRow(tr("SSH key:"), self._ssh_key_edit)
+        for label_key, widget in (
+            ("SSH user:", self._ssh_user_edit),
+            ("SSH pass:", self._ssh_pass_edit),
+            ("SSH key:", self._ssh_key_edit),
+        ):
+            label = QLabel(tr(label_key))
+            form.addRow(label, widget)
+            self._ssh_rows.append((label, widget))
         self._tabs.addTab(connection, tr("Connection"))
 
         notes = QWidget()
@@ -136,11 +154,17 @@ class ProfileDialog(QDialog):
         self._delete_button.clicked.connect(self._on_delete)
         self._connect_button.clicked.connect(self._on_connect)
         self._cancel_button.clicked.connect(self.reject)
+        self._check_button.clicked.connect(self._on_check)
 
         self._title_edit.textChanged.connect(self._write_fields)
         self._host_edit.textChanged.connect(self._write_fields)
         self._port_spin.valueChanged.connect(self._write_fields)
         self._transport_combo.currentIndexChanged.connect(self._write_fields)
+        self._transport_combo.currentIndexChanged.connect(
+            self._update_ssh_rows
+        )
+        self._ssh_auth_check.toggled.connect(self._write_fields)
+        self._ssh_auth_check.toggled.connect(self._update_ssh_rows)
         self._character_edit.textChanged.connect(self._write_fields)
         self._password_edit.textChanged.connect(self._write_fields)
         self._auto_login_check.toggled.connect(self._write_fields)
@@ -151,6 +175,34 @@ class ProfileDialog(QDialog):
         self._comments_edit.textChanged.connect(self._write_fields)
 
         self._populate()
+
+    def _update_ssh_rows(self) -> None:
+        """Apply the v0.4.0 SSH visibility rules.
+
+        Transport=Telnet: the SSH auth switch and every SSH row are greyed
+        out / hidden.  Transport=SSH: the auth switch is live, and the
+        credential rows appear only while it is checked (unchecked = the
+        tunnel connects without SSH credentials).
+        """
+        ssh = self._transport_combo.currentIndex() == 1
+        authed = ssh and self._ssh_auth_check.isChecked()
+        self._ssh_auth_check.setEnabled(ssh)
+        for label, widget in self._ssh_rows:
+            widget.setVisible(authed)
+            label.setVisible(authed)
+
+    def _on_check(self) -> None:
+        """Check/Test: DNS -> ping -> handshake -> RTT (worker thread)."""
+        host = self._host_edit.text().strip()
+        if not host:
+            return
+        transport = (
+            "ssh" if self._transport_combo.currentIndex() == 1 else "telnet"
+        )
+        dialog = ConnectionCheckDialog(
+            host, self._port_spin.value(), transport, self
+        )
+        dialog.exec()
 
     # -- public API ---------------------------------------------------------
 
@@ -217,11 +269,13 @@ class ProfileDialog(QDialog):
         self._password_edit.setText(profile.password)
         self._auto_login_check.setChecked(profile.auto_login)
         self._auto_reconnect_check.setChecked(profile.auto_reconnect)
+        self._ssh_auth_check.setChecked(profile.ssh_auth)
         self._ssh_user_edit.setText(profile.ssh_username)
         self._ssh_pass_edit.setText(profile.ssh_password)
         self._ssh_key_edit.setText(profile.ssh_key_file)
         self._comments_edit.setPlainText(profile.comments)
         self._loading = False
+        self._update_ssh_rows()
 
     def _write_fields(self) -> None:
         if self._loading or self._selected is None:
@@ -236,6 +290,7 @@ class ProfileDialog(QDialog):
         self._selected.password = self._password_edit.text()
         self._selected.auto_login = self._auto_login_check.isChecked()
         self._selected.auto_reconnect = self._auto_reconnect_check.isChecked()
+        self._selected.ssh_auth = self._ssh_auth_check.isChecked()
         self._selected.ssh_username = self._ssh_user_edit.text().strip()
         self._selected.ssh_password = self._ssh_pass_edit.text()
         self._selected.ssh_key_file = self._ssh_key_edit.text().strip()

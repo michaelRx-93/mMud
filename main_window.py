@@ -23,7 +23,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from PySide6.QtCore import QEvent, Qt, QTimer, QRect, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, QPoint, QRect, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -39,6 +39,8 @@ from PySide6.QtWidgets import (
     QApplication,
     QColorDialog,
     QDialog,
+    QFileDialog,
+    QGridLayout,
     QHBoxLayout,
     QLineEdit,
     QMenu,
@@ -68,6 +70,7 @@ from background import (
 )
 from color_map_dialog import ColorMapDialog
 from completion import Completer, WORD_BANK_LIMIT, words_from_text
+from disconnect_dialog import DisconnectDialog
 from gauges import GaugeRow, load_gauges
 from history_buffer import HistoryBuffer
 import i18n
@@ -77,14 +80,16 @@ from login_watcher import LoginWatcher
 from macros import MacroSpec, is_valid_keys, load_macros
 from profile_dialog import ProfileDialog
 from profiles import (
+    HOTKEY_COUNT,
     Profile,
-    load_hotkeys,
+    default_hotkeys,
     load_keywords,
     load_profiles,
     save_profiles,
 )
 from quick_dialogs import HotkeyDialog
-from session_log import SessionLogger
+from rtt import RttBar, RttMeter
+from session_log import SessionLogger, default_log_path
 from ssh_client import SSHClient
 from telnet_client import TelnetClient
 from scripting import AliasStore, interpret_command
@@ -257,6 +262,7 @@ class ConnectionSpec:
     username: str = ""  # SSH username (optional: the tunnel may need none)
     password: str = ""  # SSH password (optional)
     key_file: str = ""  # optional unencrypted private key
+    ssh_auth: bool = False  # v0.4.0: authenticate the SSH tunnel (else none)
     character: str = ""  # MUD login name, validated inside the tunnel
     character_password: str = ""
     auto_login: bool = False
@@ -280,6 +286,7 @@ def spec_from_profile(profile: Profile) -> ConnectionSpec:
         username=profile.ssh_username,
         password=profile.ssh_password,
         key_file=profile.ssh_key_file,
+        ssh_auth=profile.ssh_auth,
         character=profile.character,
         character_password=profile.password,
         auto_login=profile.auto_login,
@@ -368,6 +375,8 @@ class SessionWindow(QWidget):
     session_title = Signal(str)
     #: Emitted when the server drops the link on its own (auto-reconnect).
     connection_lost = Signal()
+    #: The disconnect dialog chose "close this session window" (v0.4.0).
+    close_session = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -392,7 +401,9 @@ class SessionWindow(QWidget):
         self._frozen_scroll = 0
         self._split_active = False
         self._keywords = load_keywords()
-        self._hotkeys = load_hotkeys()
+        # v0.4.0: the hotkey keypad belongs to the connected profile;
+        # until one is associated the pane shows the empty 1-9 defaults.
+        self._hotkeys = default_hotkeys()
         self._triggers = load_triggers()
         self._on_inputs = load_on_inputs()
         # Current state index of each multi-state trigger (by list position,
@@ -418,6 +429,10 @@ class SessionWindow(QWidget):
         self._completer = Completer()
         self._recent_words: deque[str] = deque(maxlen=WORD_BANK_LIMIT)
         self._user_disconnected = False
+        # v0.4.0: RTT estimation (command sent -> first server text) and
+        # the disconnect-dialog guard (one dialog at a time per pane).
+        self._rtt = RttMeter()
+        self._disconnect_dialog: Optional[DisconnectDialog] = None
         # v0.3.0 backdrop: the configured image (None when unset or
         # corrupt), its fit mode and the terminal transparency; refreshed
         # by _apply_background and painted by paintEvent.
@@ -475,36 +490,31 @@ class SessionWindow(QWidget):
         self._top_edit.setVisible(False)
         layout.addWidget(self._splitter, stretch=1)
 
-        # Hotkey row above the input: user-named buttons (default 1-0)
-        # plus a config button.  Each button may send several lines.
-        hotkey_row = QHBoxLayout()
-        self._hotkey_buttons: list[QPushButton] = []
-        for index, entry in enumerate(self._hotkeys):
-            button = QPushButton(entry["name"])
-            button.setFixedWidth(52)
-            button.clicked.connect(
-                lambda _checked, i=index: self._on_hotkey(i)
-            )
-            hotkey_row.addWidget(button)
-            self._hotkey_buttons.append(button)
-        hotkey_row.addStretch(1)
-        self._hotkey_config_button = QPushButton(tr("Hotkeys..."))
-        self._hotkey_config_button.clicked.connect(self._on_hotkey_config)
-        hotkey_row.addWidget(self._hotkey_config_button)
-        layout.addLayout(hotkey_row)
-
-        # Repeat timers (zMUD-style) between the hotkeys and the input;
-        # hidden while no timers are configured.
+        # Repeat timers (zMUD-style) above the bottom row; hidden while
+        # no timers are configured.
         self._timer_bar = TimerBar(self)
         self._timer_bar.fire_handler = self._fire_timer
         layout.addWidget(self._timer_bar)
 
-        # zMUD gauges (HP/mana/status bars) between the timers and the
-        # input; hidden while no gauges are configured.
+        # zMUD gauges (HP/mana/status bars); hidden while none configured.
         self._gauge_row = GaugeRow(self)
         self._gauge_row.reload(self._gauges)
         layout.addWidget(self._gauge_row)
 
+        # Bottom row (v0.4.0): left = the RTT bar above the H button +
+        # command input; right = the phone-keypad hotkeys (1-9 in a 3x3
+        # with the Hotkey Setting button spanning the bottom row).
+        bottom_row = QHBoxLayout()
+        left_col = QVBoxLayout()
+        left_col.addStretch(1)
+        self._rtt_bar = RttBar(self)
+        left_col.addWidget(self._rtt_bar)
+        input_row = QHBoxLayout()
+        self._history_button = QPushButton("H", self)
+        self._history_button.setFixedWidth(30)
+        self._history_button.setToolTip(tr("Recent commands"))
+        self._history_button.clicked.connect(self._show_history_menu)
+        input_row.addWidget(self._history_button)
         self._input = CommandInput(self)
         self._input.setObjectName("commandInput")
         self._input.setPlaceholderText(tr("Type a command and press Enter"))
@@ -513,7 +523,11 @@ class SessionWindow(QWidget):
         self._input.on_history_down = self._recall_down
         self._input.on_key = self._reset_idle
         self._input.on_complete = self._complete_command
-        layout.addWidget(self._input)
+        input_row.addWidget(self._input, stretch=1)
+        left_col.addLayout(input_row)
+        bottom_row.addLayout(left_col, stretch=1)
+        bottom_row.addWidget(self._build_keypad())
+        layout.addLayout(bottom_row)
 
         self._top_edit.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self._bottom_edit.verticalScrollBar().valueChanged.connect(self._on_scroll)
@@ -559,12 +573,6 @@ class SessionWindow(QWidget):
         # configured speed (see _start_speedwalk / _speedwalk_tick).
         self._speedwalk_timer = QTimer(self)
         self._speedwalk_timer.timeout.connect(self._speedwalk_tick)
-
-        # Auto-reconnect: one-shot retry after an unexpected drop at the
-        # fixed zMUD-style interval (see _on_connection_lost).
-        self._reconnect_timer = QTimer(self)
-        self._reconnect_timer.setSingleShot(True)
-        self._reconnect_timer.timeout.connect(self._do_auto_reconnect)
 
         i18n.on_language_change(self._refresh_chrome)
         self.apply_appearance()
@@ -625,12 +633,14 @@ class SessionWindow(QWidget):
             copy_selection_to_clipboard(edit)
 
     def _on_log_context_menu(self, edit: QTextEdit, pos) -> None:
-        """Right-click on the output: paste, or a Copy menu (option off).
+        """Right-click on the output: paste, or the Copy/Logging menu.
 
         With the zMUD-style "right-click pastes" option on, the clipboard
         is inserted into the command box directly (the log itself is
-        read-only); with the option off a small menu offers Copy, the
-        manual fallback next to the automatic copy.
+        read-only); with the option off a small menu offers Copy plus the
+        v0.4.0 logging toggle - "Start Logging..." asks where the
+        (ANSI-style) log goes, then keeps writing until stopped or the
+        session window closes.
         """
         if user_settings.get_setting("right_click_paste"):
             clip = QApplication.clipboard().text()
@@ -640,9 +650,44 @@ class SessionWindow(QWidget):
         menu = QMenu(self)
         copy_action = menu.addAction(tr("Copy"))
         copy_action.setEnabled(bool(edit.textCursor().hasSelection()))
+        menu.addSeparator()
+        stop_action = None
+        start_action = None
+        if self._logger.is_active:
+            stop_action = menu.addAction(tr("Stop Logging"))
+        else:
+            start_action = menu.addAction(tr("Start Logging..."))
         chosen = menu.exec(edit.mapToGlobal(pos))
         if chosen is copy_action:
             edit.copy()
+        elif chosen is stop_action:
+            self._stop_logging()
+        elif chosen is start_action:
+            self._start_logging_dialog()
+
+    def _stop_logging(self) -> None:
+        self._logger.stop()
+        self._append_plain(tr("Session logging stopped.") + "\n")
+
+    def _start_logging_dialog(self) -> None:
+        """Ask where the (ANSI-style) log goes, then keep writing to it."""
+        chosen, _filter = QFileDialog.getSaveFileName(
+            self,
+            tr("Save log file"),
+            default_log_path(),
+            "Log files (*.log);;All files (*)",
+        )
+        if not chosen:
+            return
+        self._logger.timestamp = bool(
+            user_settings.get_setting("log_timestamps")
+        )
+        self._logger.raw = True  # ANSI log style: escape codes are kept
+        target = self._logger.start(chosen)
+        if target:
+            self._append_plain(tr("Logging to {path}.", path=target) + "\n")
+        else:
+            self._append_plain(tr("Could not start session logging.") + "\n")
 
     def _refresh_chrome(self) -> None:
         """Live-update pane labels after a language switch."""
@@ -673,6 +718,9 @@ class SessionWindow(QWidget):
         """Slot: raw server text from the network thread."""
         self._logger.write(text)
         self._recent_words.extend(words_from_text(text))
+        # RTT sample: the first server text after a send completes one.
+        self._rtt.note_text()
+        self._rtt_bar.set_value(self._rtt.value)
         for segment in self._parser.feed(text):
             self._append_segment(segment)
         self._handle_login(text)
@@ -793,9 +841,11 @@ class SessionWindow(QWidget):
     def paintEvent(self, event) -> None:  # type: ignore[override]
         """Paint the page backdrop: the solid color, plus the image.
 
-        The image is scaled per the fit mode (``fill`` covers and crops,
-        ``fit`` letterboxes, ``stretch`` ignores proportions); the
-        translucent edits above composite over it.
+        The image is clipped to the output (splitter) area only (v0.4.0):
+        the keypad, RTT bar and command input below stay solid.  It is
+        scaled per the fit mode (``fill`` covers and crops, ``fit``
+        letterboxes, ``stretch`` ignores proportions); the translucent
+        edits composite over it.
         """
         super().paintEvent(event)
         painter = QPainter(self)
@@ -803,15 +853,21 @@ class SessionWindow(QWidget):
             painter.fillRect(self.rect(), QColor(self._page_background))
             pixmap = self._bg_pixmap
             if pixmap is not None and not pixmap.isNull():
+                area = self._splitter.geometry()
+                painter.save()
+                painter.setClipRect(area)
                 x, y, w, h = fit_rect(
                     pixmap.width(),
                     pixmap.height(),
-                    self.width(),
-                    self.height(),
+                    area.width(),
+                    area.height(),
                     self._bg_fit,
                 )
                 painter.setRenderHint(QPainter.SmoothPixmapTransform)
-                painter.drawPixmap(QRect(x, y, w, h), pixmap)
+                painter.drawPixmap(
+                    QRect(area.x() + x, area.y() + y, w, h), pixmap
+                )
+                painter.restore()
         finally:
             painter.end()
 
@@ -829,11 +885,56 @@ class SessionWindow(QWidget):
             if line.strip():
                 self._send_line(self._expand_text(line))
 
+    def _build_keypad(self) -> QWidget:
+        """The phone-keypad hotkey grid: 1-9 (3x3) + Setting (bottom).
+
+        v0.4.0 layout: the keypad sits bottom-right; the Hotkey Setting
+        button spans the bottom row and edits the *connected profile's*
+        hotkeys (disabled while no profile is associated).
+        """
+        keypad = QWidget(self)
+        grid = QGridLayout(keypad)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(3)
+        self._hotkey_buttons: list[QPushButton] = []
+        for index in range(HOTKEY_COUNT):
+            button = QPushButton(str(index + 1))
+            button.setFixedSize(52, 32)
+            button.clicked.connect(
+                lambda _checked, i=index: self._on_hotkey(i)
+            )
+            grid.addWidget(button, index // 3, index % 3)
+            self._hotkey_buttons.append(button)
+        self._hotkey_config_button = QPushButton(tr("Hotkeys..."))
+        self._hotkey_config_button.setFixedHeight(32)
+        self._hotkey_config_button.clicked.connect(self._on_hotkey_config)
+        grid.addWidget(self._hotkey_config_button, 3, 0, 1, 3)
+        self._refresh_keypad()
+        return keypad
+
+    def _refresh_keypad(self) -> None:
+        """Sync the keypad labels + the Setting button with the profile."""
+        for index, button in enumerate(self._hotkey_buttons):
+            entry = (
+                self._hotkeys[index] if index < len(self._hotkeys) else None
+            )
+            button.setText(entry["name"] if entry else str(index + 1))
+        # Hotkey settings belong to a profile: nothing to edit until one
+        # is connected, so the Setting button stays greyed out.
+        self._hotkey_config_button.setEnabled(
+            self._current_profile is not None
+        )
+
     def _on_hotkey_config(self) -> None:
-        dialog = HotkeyDialog(self)
+        """Edit the connected profile's nine hotkeys (per-profile)."""
+        if self._current_profile is None:
+            return  # the Setting button is disabled without a profile
+        dialog = HotkeyDialog(self, self._hotkeys)
         if dialog.exec() == QDialog.Accepted:
-            dialog.save()
-            self.reload_config()
+            self._hotkeys = dialog.entries()
+            self._current_profile.hotkeys = self._hotkeys
+            self._persist_current_profile()
+            self._refresh_keypad()
 
     def _fire_keywords(self, text: str) -> None:
         """Auto-send the configured response when a keyword is caught."""
@@ -921,7 +1022,6 @@ class SessionWindow(QWidget):
     def reload_config(self) -> None:
         """Re-read quick config after a dialog saved."""
         self._keywords = load_keywords()
-        self._hotkeys = load_hotkeys()
         self._triggers = load_triggers()
         self._on_inputs = load_on_inputs()
         # Multi-state positions refer to the trigger list, which may have
@@ -932,8 +1032,9 @@ class SessionWindow(QWidget):
         self._gauge_row.reload(self._gauges)
         self._macros = load_macros()
         self._install_macros()
-        for button, entry in zip(self._hotkey_buttons, self._hotkeys):
-            button.setText(entry["name"])
+        # Hotkeys are per-profile now (v0.4.0): resync the keypad with
+        # whatever the connected profile carries.
+        self._refresh_keypad()
         self._timer_bar.reload()
         self.apply_appearance()
 
@@ -1077,30 +1178,35 @@ class SessionWindow(QWidget):
     # -- auto-reconnect --------------------------------------------------------
 
     def _on_connection_lost(self) -> None:
-        """An unexpected drop: retry at the fixed interval, zMUD-style.
+        """An unexpected drop: ask the user what to do next.
 
-        Manual disconnects (``_user_disconnected``) never retry, and
-        profiles that opted out via the checkbox never retry either;
-        every retry waits :data:`RECONNECT_INTERVAL_SECONDS` (15 s).
+        The disconnect dialog carries the 15 s countdown itself; when it
+        runs out - or the dialog is dismissed without a choice - the
+        default action reconnects the same session (zMUD-style).  Manual
+        disconnects and opted-out profiles never get the dialog.
         """
         if (
             self._user_disconnected
             or not self._last_spec.auto_reconnect
-            or self._reconnect_timer.isActive()
+            or self._disconnect_dialog is not None
         ):
             return
-        self._set_status(
-            tr(
-                "Connection lost - reconnecting in {seconds}s...",
-                seconds=RECONNECT_INTERVAL_SECONDS,
-            )
+        dialog = DisconnectDialog(
+            self,
+            load_profiles(),
+            self._current_profile,
+            RECONNECT_INTERVAL_SECONDS,
         )
-        self._reconnect_timer.setInterval(RECONNECT_INTERVAL_SECONDS * 1000)
-        self._reconnect_timer.start()
-
-    def _do_auto_reconnect(self) -> None:
-        """The backoff elapsed: reopen the same connection, same profile."""
-        self._connect(self._last_spec, self._current_profile)
+        self._disconnect_dialog = dialog
+        dialog.exec()
+        action = dialog.action()
+        self._disconnect_dialog = None
+        if action == DisconnectDialog.CLOSE_WINDOW:
+            self.close_session.emit()
+        elif action == DisconnectDialog.QUIT:
+            QApplication.instance().quit()
+        else:
+            self._connect(self._last_spec, self._current_profile)
 
     # -- command input / history --------------------------------------------
 
@@ -1204,6 +1310,7 @@ class SessionWindow(QWidget):
             self._client.send_command(line), self._loop
         )
         future.add_done_callback(self._report_send_error)
+        self._rtt.note_send()  # the next server text completes one sample
         return True
 
     def _report_send_error(self, future: Future) -> None:
@@ -1228,6 +1335,30 @@ class SessionWindow(QWidget):
     def _set_input(self, text: str) -> None:
         self._input.setText(text)
         self._input.setCursorPosition(len(text))
+
+    def _show_history_menu(self) -> None:
+        """The H button: the session's recent commands, newest first."""
+        menu = QMenu(self)
+        entries = self._history.recent(20)
+        if not entries:
+            empty = menu.addAction(tr("(no commands yet)"))
+            empty.setEnabled(False)
+        else:
+            for entry in entries:
+                shown = entry if len(entry) <= 48 else entry[:45] + "..."
+                action = menu.addAction(shown)
+                action.triggered.connect(
+                    lambda _checked, cmd=entry: self._run_history_command(cmd)
+                )
+        point = self._history_button.mapToGlobal(
+            QPoint(0, self._history_button.height())
+        )
+        menu.exec(point)
+
+    def _run_history_command(self, command: str) -> None:
+        """Re-run a recent command through the full input pipeline."""
+        self._input.setText(command)
+        self._submit_command()
 
     # -- auto login -----------------------------------------------------------
 
@@ -1319,6 +1450,12 @@ class SessionWindow(QWidget):
         self._parser.reset()
         self._last_spec = spec
         self._current_profile = profile
+        # Per-profile hotkeys (v0.4.0): the keypad shows this profile's
+        # set; a profile without any gets the empty 1-9 defaults.
+        self._hotkeys = (
+            list(profile.hotkeys) if profile.hotkeys else default_hotkeys()
+        )
+        self._refresh_keypad()
         self._watcher = LoginWatcher()
         self._captured_prompts = 0
         self._apply_background(spec.background)
@@ -1349,6 +1486,7 @@ class SessionWindow(QWidget):
                 on_text=self.text_received.emit,
                 on_status=self.network_status.emit,
                 on_closed=self.connection_lost.emit,
+                ssh_auth=spec.ssh_auth,
             )
         else:
             self._client = TelnetClient(
@@ -1395,7 +1533,8 @@ class SessionWindow(QWidget):
         self._idle_timer.stop()
         self._speedwalk_timer.stop()
         self._speedwalk_queue = []
-        self._reconnect_timer.stop()  # a manual close cancels any retry
+        self._rtt.reset()  # a fresh session starts with no RTT reading
+        self._rtt_bar.set_value(None)
         client, self._client = self._client, None
         if client is None:
             return

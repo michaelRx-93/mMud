@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 
+import main_window
 import macros as macros_module
 import profiles as profiles_module
 import pytest
@@ -48,7 +49,40 @@ def session(qapp, tmp_path, monkeypatch):
     pane.close()
 
 
-# -- auto-reconnect (zMUD-style fixed interval) ----------------------------------
+# -- auto-reconnect: the disconnect dialog (v0.4.0) -----------------------------
+
+
+class _FakeDisconnectDialog:
+    """Stand-in for DisconnectDialog: scripted action, never modal.
+
+    Mirrors the real class constants so the pane's action comparisons
+    (which go through the monkeypatched module global) keep working.
+    """
+
+    RECONNECT = "reconnect"
+    CLOSE_WINDOW = "close_window"
+    QUIT = "quit"
+
+    action_value = RECONNECT
+    built: list = []
+
+    def __init__(self, parent, profiles, current, interval_seconds):
+        type(self).built.append((parent, current, interval_seconds))
+
+    def exec(self):
+        return 1
+
+    def action(self):
+        return _FakeDisconnectDialog.action_value
+
+
+@pytest.fixture
+def dialog_stub(monkeypatch):
+    """Patch the pane's DisconnectDialog with a scripted, never-modal stub."""
+    _FakeDisconnectDialog.built = []
+    _FakeDisconnectDialog.action_value = "reconnect"
+    monkeypatch.setattr(main_window, "DisconnectDialog", _FakeDisconnectDialog)
+    return _FakeDisconnectDialog
 
 
 def test_reconnect_interval_is_fixed():
@@ -56,31 +90,38 @@ def test_reconnect_interval_is_fixed():
     assert RECONNECT_INTERVAL_SECONDS == 15
 
 
-def test_connection_lost_schedules_fixed_interval_retry(session):
-    # The default is ON (zMUD-style): a loss retries after 15 s ...
+def test_connection_lost_opens_the_disconnect_dialog(session, dialog_stub):
+    connects = []
+    session._connect = lambda spec, profile=None: connects.append(spec.host)
+    session._last_spec = ConnectionSpec(host="mud.example")  # default: on
+    session._on_connection_lost()
+    assert len(dialog_stub.built) == 1
+    assert dialog_stub.built[0][2] == 15  # the countdown is 15 s
+    assert connects == ["mud.example"]  # the default action reconnects
+
+
+def test_connection_lost_close_window_emits_the_signal(session, dialog_stub):
+    dialog_stub.action_value = "close_window"
     session._last_spec = ConnectionSpec(host="mud.example")
+    emitted = []
+    session.close_session.connect(lambda: emitted.append(1))
     session._on_connection_lost()
-    assert session._reconnect_timer.isActive()
-    assert session._reconnect_timer.interval() == 15_000
-    # ... and a second loss keeps the same interval (no growth).
-    session._reconnect_timer.stop()
-    session._on_connection_lost()
-    assert session._reconnect_timer.interval() == 15_000
+    assert emitted == [1]
 
 
-def test_connection_lost_ignored_when_opted_out(session):
+def test_connection_lost_ignored_when_opted_out(session, dialog_stub):
     session._last_spec = ConnectionSpec(
         host="mud.example", auto_reconnect=False
     )
     session._on_connection_lost()
-    assert not session._reconnect_timer.isActive()
+    assert dialog_stub.built == []
 
 
-def test_manual_disconnect_never_reconnects(session):
+def test_manual_disconnect_never_opens_the_dialog(session, dialog_stub):
     session._last_spec = ConnectionSpec(host="mud.example")
     session._user_disconnected = True
     session._on_connection_lost()
-    assert not session._reconnect_timer.isActive()
+    assert dialog_stub.built == []
 
 
 def test_reconnect_without_session_opens_the_profiles_dialog(session):

@@ -1,10 +1,12 @@
 """Configuration dialogs for hotkeys and keyword quick responses.
 
-``HotkeyDialog`` edits ten hotkeys: a user-definable name (default 1-0)
-and a multi-line command box - every non-empty line is sent in order when
-the button is pressed, so no separator character is needed.
+``HotkeyDialog`` edits the nine hotkeys of one profile (v0.4.0: the
+keypad belongs to the profile, not the app): a user-definable name and a
+multi-line command box - every non-empty line is sent in order when the
+button is pressed, so no separator character is needed.  The caller owns
+persistence (the dialog just edits and returns the entries).
 ``KeywordDialog`` edits [keyword, response] pairs that mMud auto-sends
-when the keyword appears in server text.  Both persist to the per-user
+when the keyword appears in server text; it persists to the per-user
 config directory.
 """
 
@@ -31,21 +33,29 @@ from PySide6.QtWidgets import (
 
 from profiles import (
     DEFAULT_HOTKEY_NAMES,
-    load_hotkeys,
+    HOTKEY_COUNT,
     load_keywords,
-    save_hotkeys,
     save_keywords,
 )
 from i18n import tr
 
 
 class HotkeyDialog(QDialog):
-    """Name + multi-line command for each of the ten hotkeys."""
+    """Name + multi-line command for each of the nine hotkeys.
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    Edited entries are passed in (a profile's own set, or the empty
+    1-9 defaults); :meth:`entries` hands the edited list back and the
+    caller persists it - the global hotkeys.json is retired.
+    """
+
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        entries: Optional[list[dict[str, str]]] = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Hotkeys"))
-        saved = load_hotkeys()
+        saved = entries if entries is not None else []
         layout = QVBoxLayout(self)
 
         header = QGridLayout()
@@ -56,7 +66,7 @@ class HotkeyDialog(QDialog):
         grid = QGridLayout()
         self._name_edits: list[QLineEdit] = []
         self._command_edits: list[QPlainTextEdit] = []
-        for index in range(len(DEFAULT_HOTKEY_NAMES)):
+        for index in range(HOTKEY_COUNT):
             name = saved[index]["name"] if index < len(saved) else (
                 DEFAULT_HOTKEY_NAMES[index]
             )
@@ -90,9 +100,6 @@ class HotkeyDialog(QDialog):
                 zip(self._name_edits, self._command_edits)
             )
         ]
-
-    def save(self) -> None:
-        save_hotkeys(self.entries())
 
 
 class KeywordDialog(QDialog):
