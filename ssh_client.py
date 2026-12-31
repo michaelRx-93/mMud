@@ -64,12 +64,14 @@ class SSHClient:
         on_text: Callable[[str], None],
         on_status: Callable[[str], None],
         on_closed: Optional[Callable[[], None]] = None,
+        ssh_auth: bool = False,
     ) -> None:
         self._host = host
         self._port = port
         self._username = username
         self._password = password
         self._key_file = key_file
+        self._ssh_auth = ssh_auth
         self._on_text = on_text
         self._on_status = on_status
         self._on_closed = on_closed
@@ -142,7 +144,7 @@ class SSHClient:
         self._decoder = StreamingDecoder()
         self._fallback_reported = False
 
-        if self._key_file or self._password:
+        if self._ssh_auth and (self._key_file or self._password):
             client, channel = self._open_with_credentials(
                 pkey=load_private_key(self._key_file) if self._key_file else None,
                 password=self._password or None,

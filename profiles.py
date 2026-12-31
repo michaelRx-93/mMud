@@ -31,11 +31,18 @@ class Profile:
     ssh_username: str = ""  # optional: SSH tunnel may need no credentials
     ssh_password: str = ""
     ssh_key_file: str = ""
+    # v0.4.0: explicit "authenticate the SSH tunnel" switch (the dialog's
+    # checkbox).  Off = connect without SSH credentials (auth_none tunnel).
+    # Legacy profiles migrate: credentials present -> on (see load_profiles).
+    ssh_auth: bool = False
     comments: str = ""
     auto_login: bool = False
     # zMUD-style: retry every 15 s after an unexpected drop (the
     # profile-dialog checkbox is the opt-out).
     auto_reconnect: bool = True
+    # v0.4.0: the hotkey keypad belongs to the profile - each character
+    # carries its own nine {name, command} entries (empty = the defaults).
+    hotkeys: list = field(default_factory=list)
     login_prompts: list = field(default_factory=list)
     background: str = "#000000"
 
@@ -100,6 +107,15 @@ def load_profiles() -> list[Profile]:
             legacy = str(item.get("id", "")).strip()
             if legacy:
                 data["title"] = legacy
+        # Migrate the SSH-credential switch: profiles saved before v0.4.0
+        # have no ssh_auth key, so derive it - saved credentials mean the
+        # tunnel authenticates (keeping those profiles working unchanged).
+        if "ssh_auth" not in data:
+            data["ssh_auth"] = bool(
+                data.get("ssh_username")
+                or data.get("ssh_password")
+                or data.get("ssh_key_file")
+            )
         profiles.append(Profile(**data))
     _ensure_uids(profiles)
     return profiles
@@ -128,51 +144,19 @@ def save_profiles(profiles: list[Profile]) -> None:
         pass
 
 
-# -- hotkeys & keyword quick responses ---------------------------------------
+# -- hotkey & keyword quick responses -----------------------------------------
 
-#: Default hotkey names (1-9, 0); users may rename them.
-DEFAULT_HOTKEY_NAMES = [str(i) for i in range(1, 10)] + ["0"]
+#: Default hotkey names (1-9): the v0.4.0 phone-keypad grid.  Each
+#: profile carries its own nine entries; the old global hotkeys.json is
+#: retired (load_hotkeys/save_hotkeys are gone).
+DEFAULT_HOTKEY_NAMES = [str(i) for i in range(1, 10)]
+
+#: How many hotkey keys the keypad shows (the phone-keypad grid size).
+HOTKEY_COUNT = 9
 
 
 def default_hotkeys() -> list[dict[str, str]]:
     return [{"name": name, "command": ""} for name in DEFAULT_HOTKEY_NAMES]
-
-
-def hotkeys_path() -> str:
-    return os.path.join(config_dir(), "hotkeys.json")
-
-
-def load_hotkeys() -> list[dict[str, str]]:
-    """Read hotkey entries [{name, command}, ...].
-
-    The old ``{label: command}`` dict format is migrated transparently.
-    """
-    try:
-        with open(hotkeys_path(), encoding="utf-8") as handle:
-            raw = json.load(handle)
-    except (OSError, ValueError):
-        return default_hotkeys()
-    if isinstance(raw, dict):
-        return [
-            {"name": str(k), "command": str(v)} for k, v in raw.items()
-        ]
-    if isinstance(raw, list):
-        entries = [
-            {"name": str(item.get("name", "")),
-             "command": str(item.get("command", ""))}
-            for item in raw
-            if isinstance(item, dict)
-        ]
-        if entries:
-            return entries
-    return default_hotkeys()
-
-
-def save_hotkeys(entries: list[dict[str, str]]) -> None:
-    try:
-        write_private_json(hotkeys_path(), entries)
-    except OSError:
-        pass
 
 
 def keywords_path() -> str:

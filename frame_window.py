@@ -30,7 +30,7 @@ from i18n import tr
 from main_window import SessionWindow, spec_from_profile
 from profile_dialog import ProfileDialog
 from profiles import load_profiles, save_profiles
-from quick_dialogs import HotkeyDialog, KeywordDialog
+from quick_dialogs import KeywordDialog
 from settings import get_setting, set_setting
 from gauges import GaugeDialog
 from macros import MacroDialog
@@ -179,6 +179,8 @@ class MudFrame(QMainWindow):
         pane.status_changed.connect(self.statusBar().showMessage)
         sub = self._mdi.addSubWindow(pane)
         pane.session_title.connect(lambda title: sub.setWindowTitle(title))
+        # v0.4.0: the disconnect dialog's "close this session window".
+        pane.close_session.connect(lambda: sub.close())
         sub.setWindowTitle("session")
         sub.resize(700, 460)
         self._mdi.cascadeSubWindows()
@@ -272,10 +274,12 @@ class MudFrame(QMainWindow):
             pane._on_profiles_menu()  # type: ignore[attr-defined]
 
     def _delegate_hotkeys(self) -> None:
-        dialog = HotkeyDialog(self)
-        if dialog.exec():
-            dialog.save()
-            self._reload_config()
+        # v0.4.0: hotkeys belong to a profile - this edits the active
+        # pane's connected profile (the keypad's Setting button does the
+        # same); with no pane there is nothing to edit.
+        pane = self._active()
+        if pane is not None:
+            pane._on_hotkey_config()
 
     def _delegate_keywords(self) -> None:
         dialog = KeywordDialog(self)

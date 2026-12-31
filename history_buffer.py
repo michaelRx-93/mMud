@@ -31,6 +31,10 @@ class HistoryBuffer:
         """A copy of the stored commands, oldest first."""
         return list(self._entries)
 
+    def recent(self, limit: int = 20) -> list[str]:
+        """The newest *limit* commands, newest first (the H-button menu)."""
+        return list(reversed(self._entries[-limit:]))
+
     def add(self, command: str) -> None:
         """Record a submitted command and reset browsing state.
 
