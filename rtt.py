@@ -76,13 +76,13 @@ class RttBar(QWidget):
         try:
             width = self.width()
             height = self.height()
-            track_h = 18
+            track_h = 30
             track_y = (height - track_h) // 2
             # The track: a dim neutral strip (the color only shows up to
             # the current latency, painted over the left part of it).
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor("#d0d0d0"))
-            painter.drawRoundedRect(0, track_y, width, track_h, 9, 9)
+            painter.drawRoundedRect(0, track_y, width, track_h, 15, 15)
             painter.setPen(QColor("#222222"))
             if self._ms is None:
                 painter.drawText(
@@ -104,11 +104,11 @@ class RttBar(QWidget):
             painter.setClipRect(0, 0, x, height)
             painter.setPen(Qt.NoPen)
             painter.setBrush(gradient)
-            painter.drawRoundedRect(0, track_y, width, track_h, 9, 9)
+            painter.drawRoundedRect(0, track_y, width, track_h, 15, 15)
             painter.setClipping(False)
             # The needle at the current latency.
             painter.setPen(QColor("#111111"))
-            painter.drawLine(x, track_y - 4, x, track_y + track_h + 4)
+            painter.drawLine(x, track_y - 6, x, track_y + track_h + 6)
             painter.setPen(QColor("#222222"))
             painter.drawText(
                 self.rect(),

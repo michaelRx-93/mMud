@@ -498,7 +498,7 @@ class SessionWindow(QWidget):
         # floating under the output.
         bottom_cluster = QVBoxLayout()
         bottom_cluster.setContentsMargins(0, 0, 0, 0)
-        bottom_cluster.setSpacing(6)
+        bottom_cluster.setSpacing(3)
 
         # Hotkey row (1-0 + Hotkeys...): user-named buttons that send
         # their command lines; the row belongs to the connected profile.
