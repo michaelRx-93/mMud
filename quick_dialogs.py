@@ -1,7 +1,7 @@
 """Configuration dialogs for hotkeys and keyword quick responses.
 
-``HotkeyDialog`` edits the nine hotkeys of one profile (v0.4.0: the
-keypad belongs to the profile, not the app): a user-definable name and a
+``HotkeyDialog`` edits the ten hotkeys of one profile (v0.4.0: the
+row belongs to the profile, not the app): a user-definable name and a
 multi-line command box - every non-empty line is sent in order when the
 button is pressed, so no separator character is needed.  The caller owns
 persistence (the dialog just edits and returns the entries).
@@ -41,10 +41,10 @@ from i18n import tr
 
 
 class HotkeyDialog(QDialog):
-    """Name + multi-line command for each of the nine hotkeys.
+    """Name + multi-line command for each of the ten hotkeys.
 
     Edited entries are passed in (a profile's own set, or the empty
-    1-9 defaults); :meth:`entries` hands the edited list back and the
+    1-0 defaults); :meth:`entries` hands the edited list back and the
     caller persists it - the global hotkeys.json is retired.
     """
 
