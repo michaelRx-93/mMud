@@ -91,7 +91,12 @@ def save_timers(specs: list[TimerSpec]) -> None:
 
 
 class _TimerEntry:
-    """One live timer: its row widgets and countdown state."""
+    """One live timer: countdown state and tick logic.
+
+    The entry owns no widgets - the bar shows a single header row (toggle,
+    seconds label, selector, add button) for the selected entry and keeps
+    every configured timer ticking in the background.
+    """
 
     def __init__(self, spec: TimerSpec, bar: "TimerBar") -> None:
         self.spec = spec
@@ -99,27 +104,12 @@ class _TimerEntry:
         self.remaining = spec.seconds
         self.running = False
 
-        self.row = QWidget(bar)
-        row_layout = QHBoxLayout(self.row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        self.toggle = QPushButton(tr("Start"))
-        self.toggle.setCheckable(True)
-        self.toggle.setFixedWidth(64)
-        self.toggle.toggled.connect(self._on_toggled)
-        self.name_label = QLabel(spec.name)
-        self.count_label = QLabel(f"{self.remaining}s")
-        row_layout.addWidget(self.toggle)
-        row_layout.addWidget(self.name_label)
-        row_layout.addWidget(self.count_label)
-        row_layout.addStretch(1)
-
-    def _on_toggled(self, checked: bool) -> None:
-        self.running = checked
-        self.toggle.setText(tr("Stop") if checked else tr("Start"))
-        if checked:
+    def toggle(self) -> None:
+        """Flip the running state; starting resets the countdown."""
+        self.running = not self.running
+        if self.running:
             self.remaining = self.spec.seconds
-            self.count_label.setText(f"{self.remaining}s")
-        self.bar._update_tick()
+        self.bar._sync_header()
 
     def tick(self) -> None:
         """One second elapsed: count down, fire at zero, restart."""
@@ -130,17 +120,17 @@ class _TimerEntry:
             self.remaining = self.spec.seconds
             if self.spec.command.strip() and self.bar.fire_handler is not None:
                 self.bar.fire_handler(self.spec)
-        self.count_label.setText(f"{self.remaining}s")
 
 
 class TimerBar(QWidget):
-    """One-timer-at-a-time repeat timers with a selector and an add button.
+    """One-timer-at-a-time repeat timers with a single header row.
 
-    The bar is compact: a header row with a dropdown on the left (which
-    timer is shown) and a "+" button on the right (add another timer),
-    then the selected timer's row (Start/Stop, name, live countdown).
-    Every configured timer keeps ticking - only the selected one is
-    displayed - so hidden timers still fire, exactly like zMUD timers.
+    The bar is compact: a single row with a Start/Stop button for the
+    selected timer, a live seconds label, a dropdown (which timer is
+    shown - the name lives in the combobox) and a "+" button on the right
+    (add another timer).  Every configured timer keeps ticking - only the
+    selected one is displayed - so hidden timers still fire, exactly like
+    zMUD timers.
     """
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
@@ -152,9 +142,16 @@ class TimerBar(QWidget):
 
         self._box = QVBoxLayout(self)
         self._box.setContentsMargins(0, 0, 0, 0)
-        self._box.setSpacing(2)
+        self._box.setSpacing(0)
 
-        # Header: the selector on the left, "+" on the right.
+        # Single header row: Start/Stop, live seconds, selector, "+".
+        self._toggle = QPushButton(tr("Start"), self)
+        self._toggle.setFixedWidth(64)
+        self._toggle.setToolTip(tr("Start/Stop the selected timer"))
+        self._toggle.clicked.connect(self._on_toggle)
+        self._seconds_label = QLabel("0s", self)
+        self._seconds_label.setFixedWidth(48)
+        self._seconds_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self._selector = QComboBox(self)
         self._selector.setFixedHeight(28)
         self._selector.setToolTip(tr("Select a timer"))
@@ -166,15 +163,11 @@ class TimerBar(QWidget):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(6)
+        header.addWidget(self._toggle)
+        header.addWidget(self._seconds_label)
         header.addWidget(self._selector, stretch=1)
         header.addWidget(self._add_button)
         self._box.addLayout(header)
-
-        # Body: the selected timer's row (Start/Stop + name + countdown).
-        self._body = QHBoxLayout()
-        self._body.setContentsMargins(0, 0, 0, 0)
-        self._body.setSpacing(8)
-        self._box.addLayout(self._body)
 
         self._tick = QTimer(self)
         self._tick.setInterval(1000)
@@ -184,8 +177,6 @@ class TimerBar(QWidget):
     def reload(self) -> None:
         """Rebuild the bar from ``timers.json`` (called after saves)."""
         self._tick.stop()
-        for entry in self._entries:
-            entry.row.deleteLater()
         self._entries = []
         self._selector.blockSignals(True)
         self._selector.clear()
@@ -200,35 +191,45 @@ class TimerBar(QWidget):
         if self._selector.count():
             self._selector.setCurrentIndex(self._selected)
         self._selector.blockSignals(False)
-        self._refresh_body()
+        self._sync_header()
         self.setVisible(bool(self._entries))
 
     def refresh_labels(self) -> None:
-        """Re-translate the Start/Stop buttons after a language switch."""
-        for entry in self._entries:
-            entry.toggle.setText(tr("Stop") if entry.running else tr("Start"))
+        """Re-translate the Start/Stop button and tooltips after a switch."""
+        entry = self._selected_entry()
+        self._toggle.setText(tr("Stop") if entry and entry.running else tr("Start"))
+        self._toggle.setToolTip(tr("Start/Stop the selected timer"))
         self._add_button.setToolTip(tr("Add a timer"))
         self._selector.setToolTip(tr("Select a timer"))
 
+    def _selected_entry(self) -> Optional[_TimerEntry]:
+        if 0 <= self._selected < len(self._entries):
+            return self._entries[self._selected]
+        return None
+
     def _on_selector_changed(self, index: int) -> None:
         self._selected = index
-        self._refresh_body()
+        self._sync_header()
 
-    def _refresh_body(self) -> None:
-        """Show only the selected timer's row (the others stay hidden)."""
-        while self._body.count():
-            item = self._body.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.setVisible(False)
-        for entry in self._entries:
-            entry.row.setVisible(False)
-        if not self._entries:
+    def _on_toggle(self) -> None:
+        entry = self._selected_entry()
+        if entry is not None:
+            entry.toggle()
+
+    def _sync_header(self) -> None:
+        """Refresh the header from the selected entry (and the tick timer)."""
+        entry = self._selected_entry()
+        if entry is None:
+            self._toggle.setEnabled(False)
+            self._seconds_label.setEnabled(False)
+            self._toggle.setText(tr("Start"))
+            self._seconds_label.setText("0s")
             self._update_tick()
             return
-        entry = self._entries[self._selected]
-        self._body.addWidget(entry.row)
-        entry.row.setVisible(True)
+        self._toggle.setEnabled(True)
+        self._seconds_label.setEnabled(True)
+        self._toggle.setText(tr("Stop") if entry.running else tr("Start"))
+        self._seconds_label.setText(f"{entry.remaining}s")
         self._update_tick()
 
     def _on_add(self) -> None:
@@ -249,6 +250,7 @@ class TimerBar(QWidget):
     def _on_tick(self) -> None:
         for entry in self._entries:
             entry.tick()
+        self._sync_header()
 
     def _update_tick(self) -> None:
         """Run the 1 s tick while any timer is running, else stop it."""

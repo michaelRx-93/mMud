@@ -127,3 +127,50 @@ def test_dialog_saves_settings(isolated_settings, qapp):
     dialog._slider.setValue(30)
     dialog.save()
     assert load_background_settings()[1:] == ("fit", 30)
+
+# -- chrome vs page background (v0.4.0 fix) ─────────────────────────────────────
+
+
+def test_paint_event_fills_chrome_and_splitter_separately(
+    qapp, tmp_path, monkeypatch
+):
+    """The window chrome is painted with the app palette's Window color,
+    while only the splitter (output) area carries the page background."""
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QApplication
+
+    import main_window as main_window_module
+
+    monkeypatch.setattr(settings_module, "config_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(settings_module, "_cache", None)
+    pane = main_window_module.SessionWindow()
+    pane._apply_background("#000000")
+    pane.resize(400, 300)
+    pane.show()
+
+    calls = []
+
+    class FakePainter:
+        def __init__(self, widget):
+            pass
+
+        def fillRect(self, rect, color):
+            calls.append((rect, color.name()))
+
+        def end(self):
+            pass
+
+    monkeypatch.setattr(main_window_module, "QPainter", FakePainter)
+    pane.paintEvent(None)
+
+    assert len(calls) == 2
+    chrome_rect, chrome_color = calls[0]
+    splitter_rect, splitter_color = calls[1]
+    # First fill: the whole window, in the app's chrome gray.
+    assert chrome_color == QApplication.instance().palette().color(
+        QPalette.Window
+    ).name()
+    assert chrome_rect.width() == pane.width()
+    # Second fill: the splitter (output) area only, with the page background.
+    assert splitter_color == "#000000"
+    assert splitter_rect.getRect() == pane._splitter.geometry().getRect()
