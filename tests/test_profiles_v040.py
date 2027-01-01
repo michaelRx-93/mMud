@@ -1,4 +1,4 @@
-"""Unit tests: v0.4.0 profile additions - the nine-key keypad defaults,
+"""Unit tests: v0.4.0 profile additions - the ten-key row defaults,
 per-profile hotkeys, and the ssh_auth migration (saved credentials keep
 working; fresh profiles start with the tunnel switch off)."""
 
@@ -19,12 +19,12 @@ from profiles import (
 )
 
 
-def test_keypad_defaults_are_nine_keys():
-    # The phone-keypad grid: 1-9 (the old "0" is retired).
-    assert DEFAULT_HOTKEY_NAMES == [str(i) for i in range(1, 10)]
-    assert HOTKEY_COUNT == 9
+def test_row_defaults_are_ten_keys():
+    # The single-row hotkey strip: 1-0.
+    assert DEFAULT_HOTKEY_NAMES == [str(i) for i in range(1, 10)] + ["0"]
+    assert HOTKEY_COUNT == 10
     entries = default_hotkeys()
-    assert len(entries) == 9
+    assert len(entries) == 10
     assert all(entry["command"] == "" for entry in entries)
 
 
@@ -37,7 +37,7 @@ def test_hotkeys_and_ssh_auth_roundtrip(tmp_path, monkeypatch):
     loaded = load_profiles()
     assert len(loaded) == 1
     assert loaded[0].ssh_auth is True
-    assert len(loaded[0].hotkeys) == 9
+    assert len(loaded[0].hotkeys) == 10
 
 
 def test_legacy_profile_with_credentials_migrates_ssh_auth_on(
@@ -80,7 +80,7 @@ def test_legacy_profile_gets_empty_hotkeys(tmp_path, monkeypatch):
     with open(path, "w", encoding="utf-8") as handle:
         json.dump([{"title": "Old", "host": "h"}], handle)
     loaded = load_profiles()
-    assert loaded[0].hotkeys == []  # the pane falls back to 1-9 defaults
+    assert loaded[0].hotkeys == []  # the pane falls back to 1-0 defaults
 
 
 def test_spec_from_profile_maps_ssh_auth():

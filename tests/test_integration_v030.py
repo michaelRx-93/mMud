@@ -172,8 +172,8 @@ def test_full_stack_end_to_end(session, tmp_path):
     settings_module.set_setting("background_image", str(broken))
     session._apply_background(session._page_background)
     assert (
-        session._bottom_edit.styleSheet() == "background-color: #000000;"
-    )  # corrupt file: solid fallback
+        session._bottom_edit.styleSheet() == "background-color: #e6e6e6;"
+    )  # corrupt file: solid native-gray fallback
 
     # 11. Transparency + fit persist across a settings round-trip.
     settings_module.set_setting("background_image", img_path)

@@ -40,11 +40,11 @@ class Profile:
     # zMUD-style: retry every 15 s after an unexpected drop (the
     # profile-dialog checkbox is the opt-out).
     auto_reconnect: bool = True
-    # v0.4.0: the hotkey keypad belongs to the profile - each character
-    # carries its own nine {name, command} entries (empty = the defaults).
+    # v0.4.0: the hotkey row belongs to the profile - each character
+    # carries its own ten {name, command} entries (empty = the defaults).
     hotkeys: list = field(default_factory=list)
     login_prompts: list = field(default_factory=list)
-    background: str = "#000000"
+    background: str = "#e6e6e6"  # native gray (the app chrome)
 
 
 def config_dir() -> str:
@@ -146,13 +146,13 @@ def save_profiles(profiles: list[Profile]) -> None:
 
 # -- hotkey & keyword quick responses -----------------------------------------
 
-#: Default hotkey names (1-9): the v0.4.0 phone-keypad grid.  Each
-#: profile carries its own nine entries; the old global hotkeys.json is
-#: retired (load_hotkeys/save_hotkeys are gone).
-DEFAULT_HOTKEY_NAMES = [str(i) for i in range(1, 10)]
+#: Default hotkey names (1-0).  Each profile carries its own ten entries;
+#: the old global hotkeys.json is retired (load_hotkeys/save_hotkeys are
+#: gone).
+DEFAULT_HOTKEY_NAMES = [str(i) for i in range(1, 10)] + ["0"]
 
-#: How many hotkey keys the keypad shows (the phone-keypad grid size).
-HOTKEY_COUNT = 9
+#: How many hotkey keys the row shows (1-0, zMUD-style).
+HOTKEY_COUNT = 10
 
 
 def default_hotkeys() -> list[dict[str, str]]:

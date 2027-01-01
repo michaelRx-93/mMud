@@ -1,5 +1,5 @@
 """Integration tests: the v0.4.0 session-pane GUI inside a real offscreen
-pane - the phone-keypad hotkeys, the H history button, the RTT bar and
+pane - the single-row hotkeys, the H history button, the RTT bar and
 the right-click logging toggle.
 
 Sends are stubbed and every persistent store is redirected to ``tmp_path``
@@ -44,17 +44,22 @@ def session(qapp, tmp_path, monkeypatch):
     pane.close()
 
 
-# -- the phone-keypad hotkeys ---------------------------------------------------
+# -- the single-row hotkeys 1-0 ─────────────────────────────────────────────────
 
 
-def test_keypad_has_nine_keys_plus_setting(session):
-    assert len(session._hotkey_buttons) == 9
+def test_hotkey_row_has_ten_keys_plus_setting(session):
+    assert len(session._hotkey_buttons) == 10
     assert session._hotkey_config_button.text()  # the Setting button
     # No profile associated: nothing to edit yet (greyed out).
     assert not session._hotkey_config_button.isEnabled()
 
 
-def test_keypad_follows_the_connected_profile(session):
+def test_hotkey_row_labels_are_one_to_zero(session):
+    labels = [button.text() for button in session._hotkey_buttons]
+    assert labels == ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
+
+
+def test_hotkey_row_follows_the_connected_profile(session):
     profile = Profile(uid="u1", title="T", hotkeys=default_hotkeys())
     profile.hotkeys[0] = {"name": "1", "command": "look"}
     session._current_profile = profile

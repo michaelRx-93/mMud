@@ -19,11 +19,14 @@ from typing import Callable, Optional
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -131,11 +134,13 @@ class _TimerEntry:
 
 
 class TimerBar(QWidget):
-    """Row of running timers with live countdowns (hidden when none).
+    """One-timer-at-a-time repeat timers with a selector and an add button.
 
-    Each timer counts down from its interval; when it reaches zero
-    :attr:`fire_handler` is called with the spec and the countdown
-    restarts from the same interval, exactly like a zMUD timer.
+    The bar is compact: a header row with a dropdown on the left (which
+    timer is shown) and a "+" button on the right (add another timer),
+    then the selected timer's row (Start/Stop, name, live countdown).
+    Every configured timer keeps ticking - only the selected one is
+    displayed - so hidden timers still fire, exactly like zMUD timers.
     """
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
@@ -143,9 +148,34 @@ class TimerBar(QWidget):
         #: Called with the spec every time a timer reaches zero.
         self.fire_handler: Optional[Callable[[TimerSpec], None]] = None
         self._entries: list[_TimerEntry] = []
+        self._selected = 0
+
         self._box = QVBoxLayout(self)
         self._box.setContentsMargins(0, 0, 0, 0)
         self._box.setSpacing(2)
+
+        # Header: the selector on the left, "+" on the right.
+        self._selector = QComboBox(self)
+        self._selector.setFixedHeight(28)
+        self._selector.setToolTip(tr("Select a timer"))
+        self._selector.currentIndexChanged.connect(self._on_selector_changed)
+        self._add_button = QPushButton("+", self)
+        self._add_button.setFixedSize(32, 28)
+        self._add_button.setToolTip(tr("Add a timer"))
+        self._add_button.clicked.connect(self._on_add)
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(6)
+        header.addWidget(self._selector, stretch=1)
+        header.addWidget(self._add_button)
+        self._box.addLayout(header)
+
+        # Body: the selected timer's row (Start/Stop + name + countdown).
+        self._body = QHBoxLayout()
+        self._body.setContentsMargins(0, 0, 0, 0)
+        self._body.setSpacing(8)
+        self._box.addLayout(self._body)
+
         self._tick = QTimer(self)
         self._tick.setInterval(1000)
         self._tick.timeout.connect(self._on_tick)
@@ -154,24 +184,67 @@ class TimerBar(QWidget):
     def reload(self) -> None:
         """Rebuild the bar from ``timers.json`` (called after saves)."""
         self._tick.stop()
-        while self._box.count():
-            item = self._box.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        for entry in self._entries:
+            entry.row.deleteLater()
         self._entries = []
+        self._selector.blockSignals(True)
+        self._selector.clear()
         for spec in load_timers():
             if not spec.enabled:
                 continue
             entry = _TimerEntry(spec, self)
-            self._box.addWidget(entry.row)
             self._entries.append(entry)
+            self._selector.addItem(spec.name or f"{spec.seconds}s")
+        if self._selected >= len(self._entries):
+            self._selected = max(0, len(self._entries) - 1)
+        if self._selector.count():
+            self._selector.setCurrentIndex(self._selected)
+        self._selector.blockSignals(False)
+        self._refresh_body()
         self.setVisible(bool(self._entries))
 
     def refresh_labels(self) -> None:
         """Re-translate the Start/Stop buttons after a language switch."""
         for entry in self._entries:
             entry.toggle.setText(tr("Stop") if entry.running else tr("Start"))
+        self._add_button.setToolTip(tr("Add a timer"))
+        self._selector.setToolTip(tr("Select a timer"))
+
+    def _on_selector_changed(self, index: int) -> None:
+        self._selected = index
+        self._refresh_body()
+
+    def _refresh_body(self) -> None:
+        """Show only the selected timer's row (the others stay hidden)."""
+        while self._body.count():
+            item = self._body.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setVisible(False)
+        for entry in self._entries:
+            entry.row.setVisible(False)
+        if not self._entries:
+            self._update_tick()
+            return
+        entry = self._entries[self._selected]
+        self._body.addWidget(entry.row)
+        entry.row.setVisible(True)
+        self._update_tick()
+
+    def _on_add(self) -> None:
+        """Add a new timer (the bar then selects it)."""
+        dialog = AddTimerDialog(self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        spec = dialog.spec()
+        if spec is None:
+            return
+        specs = load_timers()
+        specs.append(spec)
+        save_timers(specs)
+        self.reload()
+        if self._selector.count():
+            self._selector.setCurrentIndex(self._selector.count() - 1)
 
     def _on_tick(self) -> None:
         for entry in self._entries:
@@ -183,6 +256,47 @@ class TimerBar(QWidget):
             self._tick.start()
         else:
             self._tick.stop()
+
+
+class AddTimerDialog(QDialog):
+    """Add one repeat timer: name, seconds, command (enabled by default)."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(tr("Add timer"))
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self._name = QLineEdit()
+        self._seconds = QLineEdit("30")
+        self._command = QLineEdit()
+        form.addRow(tr("Name"), self._name)
+        form.addRow(tr("Seconds"), self._seconds)
+        form.addRow(tr("Command"), self._command)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def spec(self) -> Optional[TimerSpec]:
+        """The new timer spec, or ``None`` for an empty row."""
+        name = self._name.text().strip()
+        command = self._command.text().strip()
+        if not name and not command:
+            return None
+        try:
+            seconds = int(self._seconds.text())
+        except ValueError:
+            seconds = 30
+        seconds = max(1, min(MAX_SECONDS, seconds))
+        return TimerSpec(
+            name=name or f"{seconds}s",
+            seconds=seconds,
+            command=command,
+            enabled=True,
+        )
 
 
 class TimerDialog(QDialog):

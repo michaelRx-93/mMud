@@ -5,7 +5,9 @@ The MUD protocol has no ping of its own and ICMP is commonly filtered
 player feels it: from the moment a command is sent to the moment the
 first server text arrives.  :class:`RttMeter` keeps the latest sample;
 :class:`RttBar` renders it on a 10 ms (green, left) to 2000 ms (red,
-right) gradient track above the command input.
+right) scale - the fill only shows up to the current latency, so a
+fast link reads deep green and a slow one deep green -> light green ->
+yellow -> orange -> red.
 """
 
 from __future__ import annotations
@@ -51,11 +53,17 @@ class RttMeter:
 
 
 class RttBar(QWidget):
-    """A thin meter: green (fast) on the left, red (slow) on the right."""
+    """A taller meter: deep green (fast) on the left, red (slow) on the right.
+
+    The fill is clipped to the current latency, so the bar only shows
+    the colors up to that point: a fast link reads deep green, ~500 ms
+    reads deep green -> light green -> yellow, ~1000 ms reads
+    deep green -> light green -> yellow -> orange -> red.
+    """
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(18)
+        self.setFixedHeight(54)  # 3x the original 18 px
         self._ms: Optional[float] = None
 
     def set_value(self, ms: Optional[float]) -> None:
@@ -67,14 +75,14 @@ class RttBar(QWidget):
         painter = QPainter(self)
         try:
             width = self.width()
-            # The track: green -> yellow -> red across the full width.
-            gradient = QLinearGradient(0, 0, width, 0)
-            gradient.setColorAt(0.0, QColor("#2ecc40"))
-            gradient.setColorAt(0.5, QColor("#ffdc00"))
-            gradient.setColorAt(1.0, QColor("#ff4136"))
+            height = self.height()
+            track_h = 18
+            track_y = (height - track_h) // 2
+            # The track: a dim neutral strip (the color only shows up to
+            # the current latency, painted over the left part of it).
             painter.setPen(Qt.NoPen)
-            painter.setBrush(gradient)
-            painter.drawRoundedRect(0, 6, width, 6, 3, 3)
+            painter.setBrush(QColor("#d0d0d0"))
+            painter.drawRoundedRect(0, track_y, width, track_h, 9, 9)
             painter.setPen(QColor("#222222"))
             if self._ms is None:
                 painter.drawText(
@@ -84,8 +92,23 @@ class RttBar(QWidget):
             clamped = max(MIN_MS, min(MAX_MS, self._ms))
             span = max(1, width - 4)
             x = 2 + int((clamped - MIN_MS) / (MAX_MS - MIN_MS) * span)
+            # The fill: an absolute gradient (anchored to the full scale,
+            # deep green at the left edge through red at the right edge),
+            # clipped to the current latency.
+            gradient = QLinearGradient(0, 0, width, 0)
+            gradient.setColorAt(0.0, QColor("#2ecc40"))   # deep green (10 ms)
+            gradient.setColorAt(0.12, QColor("#7ee081"))  # light green (~250 ms)
+            gradient.setColorAt(0.245, QColor("#ffdc00"))  # yellow (~500 ms)
+            gradient.setColorAt(0.37, QColor("#ff8c00"))  # orange (~750 ms)
+            gradient.setColorAt(0.497, QColor("#ff4136"))  # red (~1000 ms)
+            painter.setClipRect(0, 0, x, height)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(gradient)
+            painter.drawRoundedRect(0, track_y, width, track_h, 9, 9)
+            painter.setClipping(False)
+            # The needle at the current latency.
             painter.setPen(QColor("#111111"))
-            painter.drawLine(x, 1, x, 17)  # the needle
+            painter.drawLine(x, track_y - 4, x, track_y + track_h + 4)
             painter.setPen(QColor("#222222"))
             painter.drawText(
                 self.rect(),

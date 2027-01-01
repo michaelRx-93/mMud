@@ -40,7 +40,6 @@ from PySide6.QtWidgets import (
     QColorDialog,
     QDialog,
     QFileDialog,
-    QGridLayout,
     QHBoxLayout,
     QLineEdit,
     QMenu,
@@ -80,6 +79,7 @@ from login_watcher import LoginWatcher
 from macros import MacroSpec, is_valid_keys, load_macros
 from profile_dialog import ProfileDialog
 from profiles import (
+    DEFAULT_HOTKEY_NAMES,
     HOTKEY_COUNT,
     Profile,
     default_hotkeys,
@@ -269,7 +269,7 @@ class ConnectionSpec:
     # zMUD-style: retry every RECONNECT_INTERVAL_SECONDS after an
     # unexpected drop (the profile checkbox is the opt-out).
     auto_reconnect: bool = True
-    background: str = "#000000"
+    background: str = "#e6e6e6"  # native gray (the app chrome)
 
 
 def spec_from_profile(profile: Profile) -> ConnectionSpec:
@@ -396,13 +396,13 @@ class SessionWindow(QWidget):
         self._watcher = LoginWatcher()
         self._captured_prompts = 0
         self._default_fg = DEFAULT_FG
-        self._page_background = "#000000"
+        self._page_background = "#e6e6e6"  # native gray
         self._adjusting_scroll = False
         self._frozen_scroll = 0
         self._split_active = False
         self._keywords = load_keywords()
-        # v0.4.0: the hotkey keypad belongs to the connected profile;
-        # until one is associated the pane shows the empty 1-9 defaults.
+        # v0.4.0: the hotkey row belongs to the connected profile;
+        # until one is associated the pane shows the empty 1-0 defaults.
         self._hotkeys = default_hotkeys()
         self._triggers = load_triggers()
         self._on_inputs = load_on_inputs()
@@ -490,25 +490,34 @@ class SessionWindow(QWidget):
         self._top_edit.setVisible(False)
         layout.addWidget(self._splitter, stretch=1)
 
-        # Repeat timers (zMUD-style) above the bottom row; hidden while
-        # no timers are configured.
+        # Bottom cluster (v0.4.0): the hotkey row, timers, gauges, the RTT
+        # bar and the command input pinned together just above the window
+        # bottom.  The output above keeps all remaining space (stretch=1),
+        # so the timer/trigger area sits right above the input instead of
+        # floating under the output.
+        bottom_cluster = QVBoxLayout()
+        bottom_cluster.setContentsMargins(0, 0, 0, 0)
+        bottom_cluster.setSpacing(6)
+
+        # Hotkey row (1-0 + Hotkeys...): user-named buttons that send
+        # their command lines; the row belongs to the connected profile.
+        bottom_cluster.addLayout(self._build_hotkey_row())
+
+        # Repeat timers (zMUD-style); hidden while no timers are configured.
         self._timer_bar = TimerBar(self)
         self._timer_bar.fire_handler = self._fire_timer
-        layout.addWidget(self._timer_bar)
+        bottom_cluster.addWidget(self._timer_bar)
 
         # zMUD gauges (HP/mana/status bars); hidden while none configured.
         self._gauge_row = GaugeRow(self)
         self._gauge_row.reload(self._gauges)
-        layout.addWidget(self._gauge_row)
+        bottom_cluster.addWidget(self._gauge_row)
 
-        # Bottom row (v0.4.0): left = the RTT bar above the H button +
-        # command input; right = the phone-keypad hotkeys (1-9 in a 3x3
-        # with the Hotkey Setting button spanning the bottom row).
-        bottom_row = QHBoxLayout()
-        left_col = QVBoxLayout()
-        left_col.addStretch(1)
+        # Latency bar (3x taller, color only up to the current latency).
         self._rtt_bar = RttBar(self)
-        left_col.addWidget(self._rtt_bar)
+        bottom_cluster.addWidget(self._rtt_bar)
+
+        # Input row: the H history button + the command input.
         input_row = QHBoxLayout()
         self._history_button = QPushButton("H", self)
         self._history_button.setFixedWidth(30)
@@ -524,10 +533,8 @@ class SessionWindow(QWidget):
         self._input.on_key = self._reset_idle
         self._input.on_complete = self._complete_command
         input_row.addWidget(self._input, stretch=1)
-        left_col.addLayout(input_row)
-        bottom_row.addLayout(left_col, stretch=1)
-        bottom_row.addWidget(self._build_keypad())
-        layout.addLayout(bottom_row)
+        bottom_cluster.addLayout(input_row)
+        layout.addLayout(bottom_cluster)
 
         self._top_edit.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self._bottom_edit.verticalScrollBar().valueChanged.connect(self._on_scroll)
@@ -885,32 +892,31 @@ class SessionWindow(QWidget):
             if line.strip():
                 self._send_line(self._expand_text(line))
 
-    def _build_keypad(self) -> QWidget:
-        """The phone-keypad hotkey grid: 1-9 (3x3) + Setting (bottom).
+    def _build_hotkey_row(self) -> QHBoxLayout:
+        """The single-row hotkey strip: 1-0 + Hotkeys...
 
-        v0.4.0 layout: the keypad sits bottom-right; the Hotkey Setting
-        button spans the bottom row and edits the *connected profile's*
-        hotkeys (disabled while no profile is associated).
+        The row sits above the timer bar and edits the *connected
+        profile's* hotkeys (the Hotkeys... button stays disabled while
+        no profile is associated).
         """
-        keypad = QWidget(self)
-        grid = QGridLayout(keypad)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(3)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
         self._hotkey_buttons: list[QPushButton] = []
         for index in range(HOTKEY_COUNT):
-            button = QPushButton(str(index + 1))
-            button.setFixedSize(52, 32)
+            button = QPushButton(DEFAULT_HOTKEY_NAMES[index])
+            button.setFixedWidth(46)
             button.clicked.connect(
                 lambda _checked, i=index: self._on_hotkey(i)
             )
-            grid.addWidget(button, index // 3, index % 3)
+            row.addWidget(button)
             self._hotkey_buttons.append(button)
+        row.addStretch(1)
         self._hotkey_config_button = QPushButton(tr("Hotkeys..."))
-        self._hotkey_config_button.setFixedHeight(32)
         self._hotkey_config_button.clicked.connect(self._on_hotkey_config)
-        grid.addWidget(self._hotkey_config_button, 3, 0, 1, 3)
+        row.addWidget(self._hotkey_config_button)
         self._refresh_keypad()
-        return keypad
+        return row
 
     def _refresh_keypad(self) -> None:
         """Sync the keypad labels + the Setting button with the profile."""
@@ -918,7 +924,11 @@ class SessionWindow(QWidget):
             entry = (
                 self._hotkeys[index] if index < len(self._hotkeys) else None
             )
-            button.setText(entry["name"] if entry else str(index + 1))
+            button.setText(
+                entry["name"]
+                if entry
+                else DEFAULT_HOTKEY_NAMES[index]
+            )
         # Hotkey settings belong to a profile: nothing to edit until one
         # is connected, so the Setting button stays greyed out.
         self._hotkey_config_button.setEnabled(
@@ -926,7 +936,7 @@ class SessionWindow(QWidget):
         )
 
     def _on_hotkey_config(self) -> None:
-        """Edit the connected profile's nine hotkeys (per-profile)."""
+        """Edit the connected profile's ten hotkeys (per-profile)."""
         if self._current_profile is None:
             return  # the Setting button is disabled without a profile
         dialog = HotkeyDialog(self, self._hotkeys)
@@ -1032,7 +1042,7 @@ class SessionWindow(QWidget):
         self._gauge_row.reload(self._gauges)
         self._macros = load_macros()
         self._install_macros()
-        # Hotkeys are per-profile now (v0.4.0): resync the keypad with
+        # Hotkeys are per-profile now (v0.4.0): resync the row with
         # whatever the connected profile carries.
         self._refresh_keypad()
         self._timer_bar.reload()
@@ -1450,8 +1460,8 @@ class SessionWindow(QWidget):
         self._parser.reset()
         self._last_spec = spec
         self._current_profile = profile
-        # Per-profile hotkeys (v0.4.0): the keypad shows this profile's
-        # set; a profile without any gets the empty 1-9 defaults.
+        # Per-profile hotkeys (v0.4.0): the row shows this profile's
+        # set; a profile without any gets the empty 1-0 defaults.
         self._hotkeys = (
             list(profile.hotkeys) if profile.hotkeys else default_hotkeys()
         )
