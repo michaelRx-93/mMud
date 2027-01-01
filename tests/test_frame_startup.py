@@ -59,6 +59,20 @@ def test_launch_creates_no_session_window(frame):
     assert frame._mdi.subWindowList() == []
 
 
+def test_new_session_subwindow_is_visible(qapp, frame):
+    # Regression (v0.4.0 bug report, verified on macOS/PySide6 6.12.1 and
+    # offscreen): an MDI subwindow added AFTER the frame is shown stays
+    # hidden unless it is shown explicitly - both "Connect" and "New
+    # Window" appeared to do nothing.  _new_session now shows the sub.
+    frame.show()
+    qapp.processEvents()
+    frame._new_session()
+    qapp.processEvents()
+    subs = frame._mdi.subWindowList()
+    assert len(subs) == 1
+    assert subs[0].isVisible()
+
+
 def test_startup_cancelled_leaves_empty_frame(frame):
     _FakeProfileDialog.result = QDialog.Rejected
     frame.open_startup_profiles()
