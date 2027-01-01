@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QDialog,
     QMainWindow,
@@ -182,7 +183,26 @@ class MudFrame(QMainWindow):
         # v0.4.0: the disconnect dialog's "close this session window".
         pane.close_session.connect(lambda: sub.close())
         sub.setWindowTitle("session")
-        sub.resize(700, 460)
+        # macOS/PySide6 quirks (verified on 6.12.1): an MDI subwindow
+        # added AFTER the frame is shown stays hidden until it is shown
+        # explicitly, and cascadeSubWindows() re-sizes every existing
+        # subwindow to its sizeHint.  Show the new sub, remember the
+        # sizes, and restore them on the next event-loop turn (the new
+        # pane at its intended 700x460, the others exactly as they were).
+        sub.show()
+        remembered = [(s, s.size()) for s in self._mdi.subWindowList()]
+
+        def restore_sizes() -> None:
+            for widget, size in remembered:
+                try:
+                    if widget is sub:
+                        widget.resize(700, 460)  # the new pane
+                    else:
+                        widget.resize(size)  # existing panes: as they were
+                except RuntimeError:
+                    pass  # the pane was closed before the restore ran
+
+        QTimer.singleShot(0, restore_sizes)
         self._mdi.cascadeSubWindows()
         self._mdi.setActiveSubWindow(sub)
 
