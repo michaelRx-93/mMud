@@ -33,14 +33,18 @@ def test_header_has_add_button_and_selector(qapp, tmp_path, monkeypatch):
     bar = TimerBar()
     assert bar._add_button.text() == "+"
     assert bar._selector is not None
+    assert bar._toggle is not None
+    assert bar._seconds_label is not None
 
 
 def test_selector_switches_the_displayed_row(qapp, tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch)
     bar = TimerBar()
-    assert bar._body.itemAt(0).widget() is bar._entries[0].row
+    assert bar._seconds_label.text() == "30s"
+    assert bar._toggle.text() == "Start"
     bar._selector.setCurrentIndex(1)
-    assert bar._body.itemAt(0).widget() is bar._entries[1].row
+    assert bar._seconds_label.text() == "60s"
+    assert bar._toggle.text() == "Start"
 
 
 def test_reload_hides_bar_when_empty(qapp, tmp_path, monkeypatch):
@@ -65,12 +69,38 @@ def test_start_stop_toggle_and_tick_lifecycle(qapp, tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch)
     bar = TimerBar()
     entry = bar._entries[0]
-    entry._on_toggled(True)
+    entry.toggle()
     assert entry.running
     assert bar._tick.isActive()
-    entry._on_toggled(False)
+    entry.toggle()
     assert not entry.running
     assert not bar._tick.isActive()
+
+
+def test_starting_a_timer_resets_remaining_and_label(qapp, tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch)
+    bar = TimerBar()
+    entry = bar._entries[0]
+    entry.remaining = 2
+    entry.toggle()
+    assert entry.running
+    assert entry.remaining == 30  # starting resets the countdown
+    assert bar._seconds_label.text() == "30s"
+    assert bar._toggle.text() == "Stop"
+    entry.toggle()
+    assert not entry.running
+    assert bar._toggle.text() == "Start"
+
+
+def test_tick_updates_seconds_label(qapp, tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch)
+    bar = TimerBar()
+    entry = bar._entries[0]
+    entry.running = True
+    entry.remaining = 2
+    bar._on_tick()
+    assert entry.remaining == 1
+    assert bar._seconds_label.text() == "1s"
 
 
 def test_tick_fires_the_handler_and_restarts(qapp, tmp_path, monkeypatch):

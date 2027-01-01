@@ -29,6 +29,7 @@ from PySide6.QtGui import (
     QFont,
     QKeyEvent,
     QKeySequence,
+    QPalette,
     QPainter,
     QPixmap,
     QShortcut,
@@ -848,19 +849,28 @@ class SessionWindow(QWidget):
     def paintEvent(self, event) -> None:  # type: ignore[override]
         """Paint the page backdrop: the solid color, plus the image.
 
-        The image is clipped to the output (splitter) area only (v0.4.0):
-        the keypad, RTT bar and command input below stay solid.  It is
-        scaled per the fit mode (``fill`` covers and crops, ``fit``
-        letterboxes, ``stretch`` ignores proportions); the translucent
-        edits composite over it.
+        The whole window is first painted with the system default chrome
+        gray (the app palette's Window color) so the bottom cluster -
+        hotkey row, timer bar, gauges, RTT bar, H button + input row -
+        never inherits the page background; only the output area (the
+        splitter) is painted with the profile's background.  The image is
+        clipped to the splitter area only: the keypad, RTT bar and
+        command input below stay solid.  It is scaled per the fit mode
+        (``fill`` covers and crops, ``fit`` letterboxes, ``stretch``
+        ignores proportions); the translucent edits composite over it.
         """
         super().paintEvent(event)
         painter = QPainter(self)
         try:
-            painter.fillRect(self.rect(), QColor(self._page_background))
+            app = QApplication.instance()
+            chrome = "#e6e6e6"
+            if app is not None:
+                chrome = app.palette().color(QPalette.Window).name()
+            painter.fillRect(self.rect(), QColor(chrome))
+            area = self._splitter.geometry()
+            painter.fillRect(area, QColor(self._page_background))
             pixmap = self._bg_pixmap
             if pixmap is not None and not pixmap.isNull():
-                area = self._splitter.geometry()
                 painter.save()
                 painter.setClipRect(area)
                 x, y, w, h = fit_rect(

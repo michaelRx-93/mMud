@@ -100,6 +100,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "Add timer": {"zh_TW": "新增計時器", "ja": "タイマーを追加", "ko": "타이머 추가"},
     "Select a timer": {"zh_TW": "選擇計時器", "ja": "タイマーを選択", "ko": "타이머 선택"},
     "Add a timer": {"zh_TW": "新增計時器", "ja": "タイマーを追加", "ko": "타이머 추가"},
+    "Start/Stop the selected timer": {
+        "zh_TW": "開始/停止選取的計時器",
+        "ja": "選択中のタイマーを開始/停止",
+        "ko": "선택한 타이머 시작/중지",
+    },
     "Delete Row": {"zh_TW": "刪除列", "ja": "行を削除", "ko": "행 삭제"},
     "Foreground Mapping": {"zh_TW": "前景對應", "ja": "前景マッピング", "ko": "전경 매핑"},
     "Dark page": {"zh_TW": "深色頁面", "ja": "ダーク ページ", "ko": "어두운 페이지"},
