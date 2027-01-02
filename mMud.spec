@@ -46,7 +46,7 @@ _DROP_FRAMEWORK_PATTERNS = [
 _DROP_BINARY_PATTERNS = ['opengl32sw']
 
 # Qt translation catalogs: mMud ships its own i18n table, not .qm files.
-_DROP_DATA_PATTERNS = ['translations/']
+_DROP_DATA_PATTERNS = ['translations']
 
 a = Analysis(
     ['app.py'],
