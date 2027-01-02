@@ -66,6 +66,9 @@ class SSHClient:
         on_closed: Optional[Callable[[], None]] = None,
         ssh_auth: bool = False,
     ) -> None:
+        # NOTE: ``ssh_auth`` is kept for API compatibility only - the client
+        # always authenticates via the credential path now, so this flag no
+        # longer changes behaviour.
         self._host = host
         self._port = port
         self._username = username
@@ -144,33 +147,20 @@ class SSHClient:
         self._decoder = StreamingDecoder()
         self._fallback_reported = False
 
-        if self._ssh_auth and (self._key_file or self._password):
-            client, channel = self._open_with_credentials(
-                pkey=load_private_key(self._key_file) if self._key_file else None,
-                password=self._password or None,
-            )
-            self._session = client
-        else:
-            # Telnet over an SSH tunnel: the MUD validates the character
-            # name inside the tunnel, so no SSH credentials are needed.
-            sock = socket.create_connection(
-                (self._host, self._port), self.CONNECT_TIMEOUT
-            )
-            transport = paramiko.Transport(sock)
-            try:
-                transport.start_client(timeout=self.CONNECT_TIMEOUT)
-                transport.auth_none(self._username)
-                channel = transport.open_session(timeout=self.CONNECT_TIMEOUT)
-            except Exception:
-                transport.close()
-                raise
-            channel.settimeout(0.5)
-            channel.get_pty()  # let the MUD think it is on a terminal
-            self._session = transport
+        username = self._username or "anonymous"
+        password = self._password or "password"
+        pkey = load_private_key(self._key_file) if self._key_file else None
+        client, channel = self._open_with_credentials(
+            username=username,
+            password=password,
+            pkey=pkey,
+        )
+        self._session = client
         self._channel = channel
 
     def _open_with_credentials(
         self,
+        username: str,
         password: Optional[str] = None,
         pkey: Optional[paramiko.PKey] = None,
     ) -> tuple[paramiko.SSHClient, paramiko.Channel]:
@@ -181,7 +171,7 @@ class SSHClient:
             client.connect(
                 self._host,
                 port=self._port,
-                username=self._username,
+                username=username,
                 password=password,
                 pkey=pkey,
                 timeout=self.CONNECT_TIMEOUT,

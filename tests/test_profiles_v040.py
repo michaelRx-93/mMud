@@ -9,6 +9,7 @@ import os
 
 import profiles as profiles_module
 from main_window import spec_from_profile
+from profile_dialog import ProfileDialog
 from profiles import (
     DEFAULT_HOTKEY_NAMES,
     HOTKEY_COUNT,
@@ -86,3 +87,50 @@ def test_legacy_profile_gets_empty_hotkeys(tmp_path, monkeypatch):
 def test_spec_from_profile_maps_ssh_auth():
     assert spec_from_profile(Profile(host="h", ssh_auth=True)).ssh_auth is True
     assert spec_from_profile(Profile(host="h")).ssh_auth is False
+
+
+def test_copy_clears_credentials(qapp):
+    # Security: copying a profile must not carry the credentials - the
+    # clone starts empty and the user enters their own.
+    profile = Profile(
+        uid="u1",
+        title="Saint",
+        character="SANITY",
+        password="mudpw",
+        transport="ssh",
+        host="mud.example",
+        port=2222,
+        ssh_username="sshuser",
+        ssh_password="sshpw",
+        ssh_key_file="/keys/id_ed25519",
+        ssh_auth=True,
+        comments="a note",
+        auto_login=True,
+        auto_reconnect=False,
+        hotkeys=default_hotkeys(),
+        background="#123456",
+    )
+    dialog = ProfileDialog([profile])
+    dialog._on_copy()
+    profiles = dialog.profiles()
+    assert len(profiles) == 2
+    clone = profiles[1]
+    assert clone.uid != profile.uid
+    # Credentials are cleared.
+    assert clone.password == ""
+    assert clone.ssh_username == ""
+    assert clone.ssh_password == ""
+    assert clone.ssh_key_file == ""
+    # Everything else is kept.
+    assert clone.title == "Saint"
+    assert clone.character == "SANITY"
+    assert clone.host == "mud.example"
+    assert clone.port == 2222
+    assert clone.transport == "ssh"
+    assert clone.ssh_auth is True
+    assert clone.comments == "a note"
+    assert clone.auto_login is True
+    assert clone.auto_reconnect is False
+    assert clone.hotkeys == profile.hotkeys
+    assert clone.background == "#123456"
+    dialog.close()

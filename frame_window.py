@@ -52,10 +52,14 @@ class MudFrame(QMainWindow):
         self._mdi.setViewMode(QMdiArea.SubWindowView)
         self.setCentralWidget(self._mdi)
         self._toolBar: Optional[QToolBar] = None
+        self._pane_actions: list = []
 
         self._build_menus()
         self._build_toolbar()
 
+        # Closing a subwindow emits subWindowActivated(None) (verified on
+        # PySide6 6.12.1) - no subWindowClosed signal exists in this build,
+        # so the close case is handled through _on_active_changed.
         self._mdi.subWindowActivated.connect(self._on_active_changed)
         i18n.on_language_change(self._refresh_language)
         # No session window here any more: app.py schedules
@@ -66,6 +70,7 @@ class MudFrame(QMainWindow):
     # -- UI -------------------------------------------------------------------
 
     def _build_menus(self) -> None:
+        self._pane_actions = []
         file_menu = self.menuBar().addMenu(tr("&File"))
         new_action = file_menu.addAction(tr("New Session Window"))
         new_action.setShortcut("Ctrl+Shift+N")
@@ -78,17 +83,26 @@ class MudFrame(QMainWindow):
         reconnect_action.triggered.connect(self._delegate_reconnect)
         disconnect_action = file_menu.addAction(tr("Disconnect"))
         disconnect_action.triggered.connect(self._delegate_disconnect)
+        self._pane_actions.append(disconnect_action)
         file_menu.addSeparator()
         exit_action = file_menu.addAction(tr("Exit"))
         exit_action.setShortcut("Ctrl+Q")
         exit_action.triggered.connect(self.close)
 
         options_menu = self.menuBar().addMenu(tr("&Options"))
-        options_menu.addAction(tr("Background Color..."), self._delegate_background)
-        options_menu.addAction(
-            tr("Foreground Mapping..."), self._delegate_colors
+        self._pane_actions.append(
+            options_menu.addAction(
+                tr("Background Color..."), self._delegate_background
+            )
         )
-        options_menu.addAction(tr("Hotkeys..."), self._delegate_hotkeys)
+        self._pane_actions.append(
+            options_menu.addAction(
+                tr("Foreground Mapping..."), self._delegate_colors
+            )
+        )
+        self._pane_actions.append(
+            options_menu.addAction(tr("Hotkeys..."), self._delegate_hotkeys)
+        )
         options_menu.addAction(
             tr("Keyword Responses..."), self._delegate_keywords
         )
@@ -138,6 +152,7 @@ class MudFrame(QMainWindow):
         clear_action = view_menu.addAction(tr("Clear Output"))
         clear_action.setShortcut("Ctrl+L")
         clear_action.triggered.connect(self._delegate_clear)
+        self._pane_actions.append(clear_action)
 
         help_menu = self.menuBar().addMenu(tr("&Help"))
         about_action = help_menu.addAction(tr("About mMud"))
@@ -148,21 +163,46 @@ class MudFrame(QMainWindow):
         self._toolBar = toolbar
         self.addToolBar(toolbar)
         toolbar.addAction(tr("Connect"), self._delegate_profiles)
-        toolbar.addAction(tr("Disconnect"), self._delegate_disconnect)
+        disconnect_action = toolbar.addAction(
+            tr("Disconnect"), self._delegate_disconnect
+        )
+        self._pane_actions.append(disconnect_action)
         toolbar.addAction(tr("Reconnect"), self._delegate_reconnect)
         toolbar.addAction(tr("New Window"), self._new_session)
         toolbar.addSeparator()
-        toolbar.addAction(tr("Clear"), self._delegate_clear)
+        clear_action = toolbar.addAction(tr("Clear"), self._delegate_clear)
+        self._pane_actions.append(clear_action)
         self._auto_scroll_action = toolbar.addAction(tr("Auto-scroll"))
         self._auto_scroll_action.setCheckable(True)
         pane = self._active()
         self._auto_scroll_action.setChecked(pane.auto_scroll if pane else True)
         self._auto_scroll_action.toggled.connect(self._on_auto_scroll)
+        self._pane_actions.append(self._auto_scroll_action)
         toolbar.addSeparator()
-        toolbar.addAction(tr("Background..."), self._delegate_background)
-        toolbar.addAction(tr("Colors..."), self._delegate_colors)
-        toolbar.addAction(tr("Hotkeys..."), self._delegate_hotkeys)
+        background_action = toolbar.addAction(
+            tr("Background..."), self._delegate_background
+        )
+        self._pane_actions.append(background_action)
+        colors_action = toolbar.addAction(tr("Colors..."), self._delegate_colors)
+        self._pane_actions.append(colors_action)
+        hotkeys_action = toolbar.addAction(
+            tr("Hotkeys..."), self._delegate_hotkeys
+        )
+        self._pane_actions.append(hotkeys_action)
         toolbar.addAction(tr("Profiles..."), self._delegate_profiles)
+        self._update_pane_dependent_actions()
+
+    def _update_pane_dependent_actions(self) -> None:
+        """Gray out actions that need a session pane when none is open."""
+        enabled = self._active() is not None
+        for action in self._pane_actions:
+            action.setEnabled(enabled)
+        if not enabled and self._auto_scroll_action is not None:
+            # No pane to show: an unchecked Auto-scroll reads as "off"
+            # instead of looking active while disabled.
+            self._auto_scroll_action.blockSignals(True)
+            self._auto_scroll_action.setChecked(False)
+            self._auto_scroll_action.blockSignals(False)
 
     def _refresh_language(self) -> None:
         """Rebuild chrome after a live language switch."""
@@ -205,6 +245,7 @@ class MudFrame(QMainWindow):
         QTimer.singleShot(0, restore_sizes)
         self._mdi.cascadeSubWindows()
         self._mdi.setActiveSubWindow(sub)
+        self._update_pane_dependent_actions()
 
     def _active(self) -> Optional[SessionWindow]:
         sub = self._mdi.activeSubWindow()
@@ -249,11 +290,15 @@ class MudFrame(QMainWindow):
     def _on_active_changed(self, _current: Optional[QMdiSubWindow]) -> None:
         pane = self._active()
         if pane is None:
+            # A session window just closed: the pane-dependent actions
+            # have nothing to land in - gray them out.
+            self._update_pane_dependent_actions()
             return
         if self._auto_scroll_action is not None:
             self._auto_scroll_action.blockSignals(True)
             self._auto_scroll_action.setChecked(pane.auto_scroll)
             self._auto_scroll_action.blockSignals(False)
+        self._update_pane_dependent_actions()
         pane._input.setFocus()  # type: ignore[attr-defined]
 
     def _on_auto_scroll(self, checked: bool) -> None:
