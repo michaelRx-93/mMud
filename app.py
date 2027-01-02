@@ -35,44 +35,46 @@ _BASE = QColor(0xF2, 0xF2, 0xF2)
 _BUTTON = QColor(0xDC, 0xDC, 0xDC)
 
 
-def build_app_icon() -> QIcon:
+def build_app_icon(size: int = 256) -> QIcon:
     """Paint a stylish uppercase "M" icon (no binary asset needed).
 
     A rounded dark-slate plate with a cyan-to-violet gradient border and a
-    bold gradient "M", legible from 16px to 256px.
+    bold gradient "M", rendered at *size* pixels so the iconset/.ico contain
+    real pixels at each size (not one 256px image stretched everywhere).
     """
-    pixmap = QPixmap(256, 256)
+    s = size / 256.0
+    pixmap = QPixmap(size, size)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setRenderHint(QPainter.TextAntialiasing)
 
     # Plate: rounded dark rectangle with a subtle vertical gradient.
-    plate = QLinearGradient(0, 0, 0, 256)
+    plate = QLinearGradient(0, 0, 0, size)
     plate.setColorAt(0.0, QColor("#232a36"))
     plate.setColorAt(1.0, QColor("#0b0f16"))
     painter.setPen(Qt.NoPen)
     painter.setBrush(QBrush(plate))
-    painter.drawRoundedRect(10, 10, 236, 236, 52, 52)
+    painter.drawRoundedRect(int(10 * s), int(10 * s), int(236 * s), int(236 * s), int(52 * s), int(52 * s))
 
     # Border: thin cyan gradient stroke.
-    border = QLinearGradient(0, 0, 256, 256)
+    border = QLinearGradient(0, 0, size, size)
     border.setColorAt(0.0, QColor("#56d4dd"))
     border.setColorAt(1.0, QColor("#d2a8ff"))
     pen = QPen()
     pen.setBrush(QBrush(border))
-    pen.setWidth(6)
+    pen.setWidth(max(1, int(6 * s)))
     painter.setPen(pen)
     painter.setBrush(Qt.NoBrush)
-    painter.drawRoundedRect(10, 10, 236, 236, 52, 52)
+    painter.drawRoundedRect(int(10 * s), int(10 * s), int(236 * s), int(236 * s), int(52 * s), int(52 * s))
 
     # The M itself: bold, filled with the same cyan-to-violet gradient.
-    fill = QLinearGradient(0, 40, 0, 220)
+    fill = QLinearGradient(0, int(40 * s), 0, int(220 * s))
     fill.setColorAt(0.0, QColor("#7ee787"))
     fill.setColorAt(0.5, QColor("#56d4dd"))
     fill.setColorAt(1.0, QColor("#d2a8ff"))
     font = painter.font()
-    font.setPixelSize(170)
+    font.setPixelSize(int(170 * s))
     font.setBold(True)
     font.setWeight(QFont.Weight.Black)
     painter.setFont(font)

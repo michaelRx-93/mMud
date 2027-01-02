@@ -25,8 +25,7 @@ cp icon_512.png  icon.iconset/icon_512x512.png
 cp icon_1024.png icon.iconset/icon_512x512@2x.png
 iconutil -c icns icon.iconset -o mMud.icns
 
-.venv/bin/pyinstaller --noconfirm --clean --windowed --name mMud \
-    --icon mMud.icns app.py
+.venv/bin/pyinstaller --noconfirm --clean mMud.spec
 
 # Ad-hoc signature so Gatekeeper does not complain on the build machine.
 codesign --force --deep --sign - dist/mMud.app

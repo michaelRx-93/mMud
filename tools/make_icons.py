@@ -53,9 +53,9 @@ def write_ico(path: str, images: list[tuple[int, bytes]]) -> None:
 
 def main() -> None:
     qapp = QApplication([])
-    icon = app_module.build_app_icon()
     blobs: dict[int, bytes] = {}
     for size in sorted(set(PNG_SIZES) | set(ICO_SIZES)):
+        icon = app_module.build_app_icon(size)
         pixmap = icon.pixmap(size, size)
         png_path = f"icon_{size}.png"
         pixmap.save(png_path)
@@ -65,7 +65,7 @@ def main() -> None:
     assets = os.path.join(ROOT, "msix", "Assets")
     os.makedirs(assets, exist_ok=True)
     for name, size in MSIX_ASSETS.items():
-        icon.pixmap(size, size).save(os.path.join(assets, name))
+        app_module.build_app_icon(size).pixmap(size, size).save(os.path.join(assets, name))
     print("wrote icon_*.png, mMud.ico and msix/Assets/ store logos")
 
 

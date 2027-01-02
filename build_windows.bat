@@ -6,5 +6,6 @@ cd /d "%~dp0"
 py -m venv .venv || python -m venv .venv
 .venv\Scripts\python -m pip install --quiet -r requirements.txt -r requirements-build.txt
 .venv\Scripts\python tools\make_icons.py
-.venv\Scripts\pyinstaller --noconfirm --clean --onefile --windowed --name mMud --icon mMud.ico app.py
+set MDU_ONEFILE=1
+.venv\Scripts\pyinstaller --noconfirm --clean mMud.spec
 echo built dist\mMud.exe
