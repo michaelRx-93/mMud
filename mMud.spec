@@ -29,19 +29,24 @@ _EXCLUDES = [
 # Dropped here (before the dependency walk) so the frameworks they link never
 # get collected either.
 _DROP_PLUGIN_PATTERNS = [
-    'libqsvgicon',      # links QtSvg
-    'libqsvg',          # links QtSvg
-    'libqpdf',          # links QtPdf
-    'libqtvirtualkeyboardplugin',  # links QtNetwork/QtOpenGL/QtQml/QtQuick/QtVirtualKeyboard*
-    'libqtuiotouchplugin',         # links QtNetwork
+    'qsvgicon',      # links QtSvg
+    'qsvg',          # links QtSvg
+    'qpdf',          # links QtPdf
+    'qtvirtualkeyboardplugin',  # links QtNetwork/QtOpenGL/QtQml/QtQuick/QtVirtualKeyboard*
+    'qtuiotouchplugin',         # links QtNetwork
 ]
 
 # Qt frameworks that are only reachable through the dropped plugins.
+# Version-agnostic: matches both Qt6 (Qt6Qml.dll / QtQml.framework) and Qt5.
 _DROP_FRAMEWORK_PATTERNS = [
-    'QtPdf', 'QtSvg', 'QtVirtualKeyboard', 'QtVirtualKeyboardQml',
-    'QtOpenGL', 'QtQml', 'QtQuick', 'QtQmlModels', 'QtQmlMeta',
-    'QtQmlWorkerScript', 'QtNetwork',
+    'Pdf', 'Svg', 'VirtualKeyboard', 'OpenGL', 'Qml', 'Quick', 'Network',
 ]
+
+# Software OpenGL renderer (Windows): only needed by OpenGL apps.
+_DROP_BINARY_PATTERNS = ['opengl32sw']
+
+# Qt translation catalogs: mMud ships its own i18n table, not .qm files.
+_DROP_DATA_PATTERNS = ['translations/']
 
 a = Analysis(
     ['app.py'],
@@ -57,16 +62,16 @@ a = Analysis(
     optimize=0,
 )
 
-def _keep_entry(entry):
+def _keep_entry(entry, kind):
     name = entry[0]
-    if any(pat in name for pat in _DROP_PLUGIN_PATTERNS):
-        return False
-    if any(pat in name for pat in _DROP_FRAMEWORK_PATTERNS):
-        return False
-    return True
+    if kind == 'binary':
+        patterns = _DROP_PLUGIN_PATTERNS + _DROP_FRAMEWORK_PATTERNS + _DROP_BINARY_PATTERNS
+    else:
+        patterns = _DROP_PLUGIN_PATTERNS + _DROP_FRAMEWORK_PATTERNS + _DROP_DATA_PATTERNS
+    return not any(pat in name for pat in patterns)
 
-a.binaries = [entry for entry in a.binaries if _keep_entry(entry)]
-a.datas = [entry for entry in a.datas if _keep_entry(entry)]
+a.binaries = [entry for entry in a.binaries if _keep_entry(entry, 'binary')]
+a.datas = [entry for entry in a.datas if _keep_entry(entry, 'data')]
 
 pyz = PYZ(a.pure)
 
