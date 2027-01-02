@@ -915,7 +915,7 @@ class SessionWindow(QWidget):
         self._hotkey_buttons: list[QPushButton] = []
         for index in range(HOTKEY_COUNT):
             button = QPushButton(DEFAULT_HOTKEY_NAMES[index])
-            button.setFixedWidth(46)
+            button.setFixedWidth(69)
             button.clicked.connect(
                 lambda _checked, i=index: self._on_hotkey(i)
             )

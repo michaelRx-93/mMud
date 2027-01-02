@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import timers as timers_module
+from PySide6.QtWidgets import QLineEdit
 from timers import TimerBar, TimerSpec, load_timers, save_timers
 
 
@@ -173,3 +174,10 @@ def test_add_dialog_spec_validates_and_clamps(qapp):
     dialog._command.setText("")
     dialog._name.setText("")
     assert dialog.spec() is None  # empty row
+
+
+def test_seconds_label_is_a_readonly_lineedit(qapp, tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch)
+    bar = TimerBar()
+    assert isinstance(bar._seconds_label, QLineEdit)
+    assert bar._seconds_label.isReadOnly()

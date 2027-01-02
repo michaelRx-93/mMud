@@ -3,11 +3,11 @@
 APP_NAME = "mMud"
 
 #: Semantic version shown in the About dialog.
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 
 AUTHOR = "Michael"
 
-COPYRIGHT = "Copyright (c) 2026 Michael. All rights reserved."
+COPYRIGHT = "Copyright (c) 2027 Michael. All rights reserved."
 
 DESCRIPTION = (
     "A lightweight, cross-platform desktop MUD client "

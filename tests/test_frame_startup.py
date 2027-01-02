@@ -150,3 +150,23 @@ def test_spec_from_profile_maps_everything():
     assert spec.auto_login is True
     assert spec.auto_reconnect is False
     assert spec.background == "#123456"
+
+
+def test_pane_dependent_actions_disabled_without_session(frame):
+    # No pane open: the actions that need a session pane are grayed out.
+    assert frame._pane_actions
+    assert all(not action.isEnabled() for action in frame._pane_actions)
+    assert frame._auto_scroll_action in frame._pane_actions
+
+
+def test_pane_dependent_actions_enabled_with_session(frame):
+    frame._new_session()
+    assert all(action.isEnabled() for action in frame._pane_actions)
+
+
+def test_pane_dependent_actions_disabled_when_last_pane_closes(frame):
+    frame._new_session()
+    assert all(action.isEnabled() for action in frame._pane_actions)
+    sub = frame._mdi.activeSubWindow()
+    sub.close()
+    assert all(not action.isEnabled() for action in frame._pane_actions)

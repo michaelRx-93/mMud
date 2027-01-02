@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QLineEdit,
     QPushButton,
     QTableWidget,
@@ -149,9 +148,11 @@ class TimerBar(QWidget):
         self._toggle.setFixedWidth(64)
         self._toggle.setToolTip(tr("Start/Stop the selected timer"))
         self._toggle.clicked.connect(self._on_toggle)
-        self._seconds_label = QLabel("0s", self)
+        self._seconds_label = QLineEdit("0s", self)
         self._seconds_label.setFixedWidth(48)
         self._seconds_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self._seconds_label.setReadOnly(True)
+        self._seconds_label.setFrame(False)
         self._selector = QComboBox(self)
         self._selector.setFixedHeight(28)
         self._selector.setToolTip(tr("Select a timer"))

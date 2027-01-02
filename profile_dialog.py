@@ -309,9 +309,15 @@ class ProfileDialog(QDialog):
         if self._selected is None:
             return
         clone = dataclasses.replace(
-            self._selected, uid=new_uid(), login_prompts=list(
-                self._selected.login_prompts
-            )
+            self._selected,
+            uid=new_uid(),
+            login_prompts=list(self._selected.login_prompts),
+            # Security: a copy must not carry credentials - the new profile
+            # starts empty and the user enters their own.
+            ssh_username="",
+            ssh_password="",
+            ssh_key_file="",
+            password="",
         )
         self._profiles.append(clone)
         self._selected = clone
